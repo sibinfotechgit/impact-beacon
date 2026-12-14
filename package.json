@@ -1,0 +1,28 @@
+{
+  "name": "impact-beacon-portal",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "db:test": "node scripts/test-db.cjs",
+    "db:fix-urls": "node scripts/fix-db-urls.cjs",
+    "db:init": "node scripts/init-db.cjs",
+    "db:seed-test": "node scripts/seed-test-data.cjs",
+    "db:migrate-phase-one": "node scripts/migrate-phase-one.cjs",
+    "mail:send": "node scripts/send-portal-mail.cjs"
+  },
+  "dependencies": {
+    "docx": "^9.16.2",
+    "mammoth": "^1.13.1",
+    "next": "16.5.1",
+    "nodemailer": "^10.6.7",
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "unpdf": "^1.7.0"
+  }
+}

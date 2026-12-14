@@ -1,0 +1,9 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+npm-debug.log*
+/document/
+/.analysis-render/
+/Impact Beacon Catalyst Portal – Scope of Work.docx
