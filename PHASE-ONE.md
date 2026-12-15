@@ -19,3 +19,12 @@ Use the existing seeded staff credentials. Set `PORTAL_TEST_INBOX=true` and leav
 Use a staging database, a random `SESSION_SECRET`, `COOKIE_SECURE=true`, and the HTTPS `PORTAL_ORIGIN`. Configure the contact address, SMTP settings and sender in `.env.example`. Sign-in codes are sent immediately. Run `npm.cmd run mail:send` from the staging environment to dispatch supported queued messages. Review the queue and sender domain configuration before running it. There is no scheduled worker installed by this repository.
 
 Pre-fill extracts readable text from PDF and DOCX uploads and proposes a summary and available introductory details. Staff can review it in the registry. Scanned PDFs need OCR outside this flow. Sample client files are needed to validate extraction.
+
+## Revised contribution workflows
+
+- Save an Expression of Interest under Case studies or Grow the Circle to open the submission form. Use the repeat submission button for additional entries.
+- Staff share proposal documents with an expiry date. Each recipient can download them after confirmation and submit their inputs in the form or as a file.
+- Staff share three or four Article / Blog topics with prompts and a scheduling link. A Catalyst confirms a topic and uploads an article, records a booking made through the calendar link, or uploads audio and a transcript. Staff send a final draft for approval before publishing. The portal counts weekdays for the ten-working-day deadline.
+- Client call opportunities use an HTTPS scheduling link. The Catalyst records the booked slot in the portal. Automatic calendar callbacks are not configured.
+- Staff can edit guidance text and video links from Contributions. Files are stored in PostgreSQL and served as authenticated downloads. Production malware scanning and cloud storage are pending.
+- Run the existing mail worker regularly in an environment configured with approved SMTP. It queues expiry reminders and sends supported contribution emails. Set `PORTAL_ORIGIN` to the browser origin for multipart uploads and email links.

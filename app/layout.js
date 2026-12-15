@@ -1,8 +1,9 @@
 import "./globals.css";
+import "./brand.css";
 
 export const metadata = {
   title: "Impact Beacon Catalyst Portal",
-  description: "A basic prototype for managing catalyst profiles and RFP responses."
+  description: "Impact Beacon’s private workspace for Catalysts and staff."
 };
 
 export default function RootLayout({ children }) {

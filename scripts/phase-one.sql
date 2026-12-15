@@ -61,6 +61,20 @@ CREATE TABLE IF NOT EXISTS portal_feedback (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS portal_engagement_owner ON portal_engagements(user_id,updated_at DESC);
+ALTER TABLE portal_engagements ADD COLUMN IF NOT EXISTS workflow jsonb NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS portal_guidance (
+  key text PRIMARY KEY,
+  body text NOT NULL DEFAULT '',
+  video text NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS portal_contribution_files (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  engagement_id uuid NOT NULL REFERENCES portal_engagements(id) ON DELETE CASCADE,
+  purpose text NOT NULL,
+  name text NOT NULL,
+  contents bytea NOT NULL
+);
 
 INSERT INTO portal_profiles(user_id,sections,fees)
 SELECT u.id,

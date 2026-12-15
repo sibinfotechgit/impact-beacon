@@ -5,6 +5,24 @@ import { portalMail } from "@/lib/portal-mail";
 
 const generic = "If this address is invited, a sign-in code will be sent.";
 const digest = (id, code) => createHmac("sha256", process.env.SESSION_SECRET).update(`${id}:${code}`).digest("hex");
+const demoAccounts = new Set([
+  "catalyst@impactbeacon.local",
+  "maya.catalyst@impactbeacon.local",
+  "daniel.catalyst@impactbeacon.local",
+  "sofia.catalyst@impactbeacon.local",
+  "neha.catalyst@impactbeacon.local",
+  "james.catalyst@impactbeacon.local"
+]);
+
+function showDemoCode(request, email) {
+  return process.env.NODE_ENV === "development" &&
+    process.env.PORTAL_SHOW_DEMO_CODE === "true" &&
+    process.env.PORTAL_TEST_INBOX === "true" &&
+    !process.env.SMTP_HOST &&
+    request.headers.get("host") === "127.0.0.1:3000" &&
+    request.headers.get("origin") === "http://127.0.0.1:3000" &&
+    demoAccounts.has(email);
+}
 
 export async function POST(request) {
   try {
@@ -25,6 +43,11 @@ export async function POST(request) {
         return Boolean(user);
       });
       if (deliver) {
+        if (showDemoCode(request, email)) {
+          return Response.json({message:"Local demo only. No email was sent.",demoCode:code}, {
+            headers:{"Cache-Control":"no-store"}
+          });
+        }
         try { await portalMail(email,"Impact Beacon sign-in code",`Your code is ${code}. It expires in 10 minutes.`); }
         catch { console.error("Phase 1 sign-in email delivery failed."); }
       }

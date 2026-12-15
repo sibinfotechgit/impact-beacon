@@ -1,0 +1,71 @@
+@font-face {
+  font-family: Inter;
+  src: url("/brand/inter.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Outfit;
+  src: url("/brand/outfit.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+h1, h2, h3, .brand-large, .side-brand {
+  font-family: Outfit, Inter, system-ui, sans-serif;
+}
+
+.login-page { background: #fefdfc; }
+.login-story {
+  background: linear-gradient(155deg, #1c55e0 0%, #084be4 54%, #0639b1 100%);
+  justify-content: flex-start;
+  gap: clamp(3rem, 7vh, 6rem);
+}
+.login-story::after { border-color: rgb(255 255 255 / 12%); pointer-events: none; }
+.login-story > * { position: relative; z-index: 1; }
+.login-story h1 { font-weight: 650; }
+.login-story p, .welcome p { color: #edf2ff; }
+.login-story .eyebrow { color: var(--amber); font-size: .82rem; }
+.login-card { padding-block: 2rem; }
+.portal-wordmark { display: block; max-width: 100%; height: auto; }
+.mobile-wordmark { display: none; }
+.invite-wordmark { margin-bottom: 2rem; }
+.invite-page { background: var(--canvas); }
+
+.portal .sidebar { background: var(--ink); }
+.portal .portal-brand { align-items: flex-start; flex-direction: column; gap: .65rem; }
+.portal .portal-brand small, .sidebar nav button, .side-user small { color: #d7e2f9; }
+.sidebar nav button.active, .sidebar nav button.active:hover {
+  color: var(--ink);
+  background: var(--amber);
+}
+.welcome { background: linear-gradient(120deg, #084be4, #0639b1); }
+.welcome .badge { background: var(--amber); color: var(--ink); }
+.button.primary:hover { background: var(--green-dark); }
+.field input, .field select, .field textarea, .master-trigger { border-color: #bbc8de; }
+.field input:focus, .field select:focus, .field textarea:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgb(8 75 228 / 14%);
+}
+button:focus-visible, a:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.sidebar button:focus-visible { outline-color: var(--amber); }
+.phase-one .switch-row, .notification > span, .confirm-box, .photo,
+.member-facts, .empty-export, .template-row:hover, .master-menu label:hover {
+  background: var(--mint);
+}
+.brand-large span, .badge.green, .tag-list span { color: var(--green-dark); }
+.brand-large.dark span { color: white; }
+.badge.green, .tag-list span, .master-menu > button { background: var(--mint); }
+.mini-progress, .pipeline > div { background: var(--line); }
+.pipeline i { background: var(--green); }
+.selected-work article { border-color: #afbfE7; }
+
+@media (max-width: 620px) {
+  .mobile-wordmark { display: block; margin-bottom: .5rem; }
+}

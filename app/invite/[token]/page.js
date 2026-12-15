@@ -13,5 +13,5 @@ export default function InvitePage({params}){
       location.replace("/");
     } catch(error) {setMessage(error.message);setBusy(false);}
   }
-  return <main className="invite-page"><section className="invite-card"><div className="brand-large dark"><span>IB</span><strong>Impact Beacon</strong></div><h1>Welcome to the Catalyst network</h1><p>Accept your personal invitation to open the portal.</p><button className="button primary" disabled={busy} onClick={accept}>Accept invitation</button>{message&&<p role="alert">{message}</p>}</section></main>;
+  return <main className="invite-page"><section className="invite-card"><img className="portal-wordmark invite-wordmark" src="/brand/impact-beacon.svg" width="150" height="56" alt="Impact Beacon"/><h1>Welcome to the Catalyst network</h1><p>Accept your personal invitation to open the portal.</p><button className="button primary" disabled={busy} onClick={accept}>Accept invitation</button>{message&&<p role="alert">{message}</p>}</section></main>;
 }
