@@ -16,7 +16,7 @@ async function request(path, body) {
     ...(body instanceof FormData ? {body} : {headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
   });
   const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || "Something went wrong."),{changePassword:data.changePassword});
+  if (!response.ok) throw Object.assign(new Error(data.error || "Something went wrong."),{changePassword:data.changePassword,demoKeyRequired:data.demoKeyRequired});
   return data;
 }
 function Select({label,...props}) {
@@ -91,7 +91,12 @@ function Login({refresh}) {
   const [sent,setSent] = useState(false);
   const [notice,setNotice] = useState("");
   const [demoCode,setDemoCode] = useState("");
+  const [demoKey,setDemoKey] = useState("");
+  const [demoKeyRequired,setDemoKeyRequired] = useState(false);
   const [busy,setBusy] = useState(false);
+  function resetCodeForm() {
+    setSent(false);setCredential("");setNotice("");setDemoCode("");setDemoKey("");setDemoKeyRequired(false);
+  }
   async function submit(event, resend=false) {
     event?.preventDefault();
     setBusy(true);
@@ -100,12 +105,16 @@ function Login({refresh}) {
         await request(staff?"/api/auth/login":"/api/auth/code",staff?{email,password:credential,newPassword}:{email,code:credential});
         await refresh();
       } else {
-        const data = await request("/api/auth/code",{email});
+        const data = await request("/api/auth/code",demoKeyRequired?{email,demoKey}:{email});
         setDemoCode(data.demoCode || "");
         setNotice(data.message);
         setSent(true);
       }
-    } catch (error) { if(error.changePassword)setNewPassword("");setNotice(error.message); }
+    } catch (error) {
+      if(error.changePassword)setNewPassword("");
+      if(error.demoKeyRequired)setDemoKeyRequired(true);
+      setNotice(error.message);
+    }
     finally { setBusy(false); }
   }
   return <main className="login-page">
@@ -114,11 +123,12 @@ function Login({refresh}) {
       <img className="portal-wordmark mobile-wordmark" src="/brand/impact-beacon.svg" width="150" height="56" alt="Impact Beacon"/>
       <div className="login-heading"><h2>{staff?"Password sign-in":"Sign in to the Catalyst Portal"}</h2><p>{staff?"Enter your staff or temporary credentials.":sent?"Enter the six-digit code to continue.":"Use your registered email address to request a sign-in code."}</p></div>
       <label className="field"><span>Email address</span><input autoComplete="username" type="email" required disabled={sent} value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      {!staff&&!sent&&demoKeyRequired&&<label className="field"><span>Staging demo access key</span><input autoComplete="off" type="password" required maxLength={128} value={demoKey} onChange={e=>setDemoKey(e.target.value)}/></label>}
       {(sent||staff)&&<label className="field"><span>{staff?"Password":"Six-digit code"}</span><input required type={staff?"password":"text"} inputMode={staff?undefined:"numeric"} autoComplete={staff?"current-password":"one-time-code"} maxLength={staff?256:6} value={credential} onChange={e=>setCredential(e.target.value)}/></label>}
       {staff&&newPassword!==null&&<label className="field"><span>New password</span><input required minLength={12} maxLength={256} type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)}/></label>}
       <button className="button primary" disabled={busy}>{staff||sent?"Sign in":"Send code"}</button>
-      {sent&&<div className="row-actions"><button className="link" type="button" disabled={busy} onClick={()=>submit(null,true)}>Resend code</button><button className="link" type="button" onClick={()=>{setSent(false);setCredential("");setNotice("");setDemoCode("");}}>Use a different email</button></div>}
-      <button className="link" type="button" onClick={()=>{setStaff(!staff);setSent(false);setCredential("");setNotice("");}}>{staff?"Use an email code":"Staff or temporary password sign-in"}</button>
+      {sent&&<div className="row-actions"><button className="link" type="button" disabled={busy} onClick={()=>submit(null,true)}>Resend code</button><button className="link" type="button" onClick={resetCodeForm}>Use a different email</button></div>}
+      <button className="link" type="button" onClick={()=>{setStaff(!staff);resetCodeForm();}}>{staff?"Use an email code":"Staff or temporary password sign-in"}</button>
       {notice&&<p role="status">{notice}</p>}
       {sent&&!staff&&demoCode&&<p role="status">Demo code <strong>{demoCode}</strong></p>}
       {process.env.NEXT_PUBLIC_PORTAL_CONTACT&&<p>Need access? Contact <a href={`mailto:${process.env.NEXT_PUBLIC_PORTAL_CONTACT}`}>{process.env.NEXT_PUBLIC_PORTAL_CONTACT}</a>.</p>}
