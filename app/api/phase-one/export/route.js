@@ -2,7 +2,8 @@ import { Document, Packer, Paragraph, HeadingLevel } from "docx";
 import PDFDocument from "pdfkit";
 import { currentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { sections } from "@/lib/phase-one";
+import { sections, masterType } from "@/lib/phase-one";
+import { displayField } from "@/lib/location-options";
 
 const escapeCell = value => {
   let str = String(value??"");
@@ -39,7 +40,10 @@ export async function GET(request) {
           continue;
         }
         for (const [label,value] of Object.entries(entry)) {
-          if (value && exportLabels.has(label)) lines.push([`${label}: ${value.split(",").map(item=>masters.get(item)||item).join(", ")}`,false]);
+          if (value && (exportLabels.has(label) || label === "State" || label === "Location")) {
+            const display = masterType(label) ? value.split(",").map(item=>masters.get(item)||item).join(", ") : displayField(label,value);
+            lines.push([`${label}: ${display}`,false]);
+          }
         }
       }
     }

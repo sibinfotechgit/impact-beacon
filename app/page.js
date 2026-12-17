@@ -5,6 +5,10 @@ import { sections, repeatable, contributions, stages, feedbackCategories, feeBas
 import { contributionUploads } from "@/lib/contribution-files";
 import MultiSelect from "./multi-select";
 import WorkspaceHeader from "./workspace-header";
+import SelectField from "./select-field";
+import LocationFields from "./location-fields";
+import { fieldOptions, multiFieldOptions } from "@/lib/form-options";
+import { displayField, listValues } from "@/lib/location-options";
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -15,31 +19,44 @@ async function request(path, body) {
   if (!response.ok) throw Object.assign(new Error(data.error || "Something went wrong."),{changePassword:data.changePassword});
   return data;
 }
-function Select({label,value,onChange,options}) {
-  return <label className="field"><FieldLabel label={label}/><select value={value||""} onChange={event=>onChange(event.target.value)}>
-    <option value="">Select</option>{options.map(item=><option key={item.value??item} value={item.value??item}>{item.label??item}</option>)}
-  </select></label>;
+function Select({label,...props}) {
+  return <SelectField label={label.replace(/ \((mandatory|optional)\)$/, "")} caption={<FieldLabel label={label}/>} {...props}/>;
 }
 function FieldLabel({label}) {
   const match = label.match(/^(.*) \((mandatory|optional)\)$/);
   return <span className="field-caption">{match ? <>{match[1]}<small>{match[2]==="mandatory"?"Required":"Optional"}</small></> : label}</span>;
 }
 function Fields({fields,values={},change,masters=[],help={},choices={}}) {
+  const captions = Object.fromEntries(fields.map(key=>[labelOf(key),<FieldLabel label={`${labelOf(key)} (${key.endsWith("*")?"mandatory":"optional"})`}/>]));
   return <div className="form-two">{fields.map(key=>{
     const name = labelOf(key);
     const type = masterType(name);
     const options = type && masters.filter(item=>item.type===type && (item.active || (values[name]||"").split(",").includes(item.id)));
-    const caption = name + (key.endsWith("*") ? " (mandatory)" : " (optional)");
-    if(choices[name]) return <Select key={name} label={caption} value={values[name]} onChange={v=>change(name,v)} options={choices[name]}/>;
+    const caption = captions[name];
+    if(name==="Country") return <LocationFields key={name} values={values} change={change} caption={label=>captions[label]}
+      help={help} includeState={Boolean(captions.State)} includeCity={Boolean(captions.City)}/>;
+    if(captions.Country && ["State","City"].includes(name)) return null;
+    if(choices[name] || fieldOptions[name]) return <SelectField key={name} label={name} caption={caption}
+      value={values[name]} onChange={v=>change(name,v)} options={choices[name] || fieldOptions[name]} help={help[name]}
+      other={name==="Degree or diploma" ? "Other qualification" : undefined}/>;
+    if(multiFieldOptions[name]) {
+      const options = multiFieldOptions[name].map(item=>typeof item==="string"?{value:item,label:item}:item);
+      const saved = values[name];
+      const matching = options.find(item=>item.value.toLowerCase()===saved?.trim().toLowerCase());
+      const selected = matching ? [matching.value] : listValues(saved).map(value=>options.find(item=>item.value.toLowerCase()===value.toLowerCase())?.value || value);
+      for(const value of selected) if(!options.some(item=>item.value===value)) options.push({value,label:value});
+      return <MultiSelect key={name} label={name} caption={caption} options={options} values={[...new Set(selected)]}
+        onChange={items=>change(name,items.length?`|${items.join("|")}`:"")} help={help[name]}/>;
+    }
     if (options) {
-      if(isMasterMultiSelect(name)) return <MultiSelect key={name} label={name} caption={<FieldLabel label={caption}/>}
+      if(isMasterMultiSelect(name)) return <MultiSelect key={name} label={name} caption={caption}
         options={options.map(item=>({value:item.id,label:item.name,disabled:!item.active}))}
         values={(values[name]||"").split(",").filter(Boolean)} onChange={selected=>change(name,selected.join(","))} help={help[name]}/>;
-      return <label key={name} className="field"><FieldLabel label={caption}/><select value={values[name]||""} onChange={event=>change(name,event.target.value)}>
-        <option value="">Select</option>{options.map(item=><option key={item.id} value={item.id} disabled={!item.active}>{item.name}</option>)}</select>{help[name]&&<small>{help[name]}</small>}</label>;
+      return <SelectField key={name} label={name} caption={caption} value={values[name]} onChange={v=>change(name,v)}
+        options={options.map(item=>({value:item.id,label:item.name,disabled:!item.active}))} help={help[name]}/>;
     }
     const long = /summary|description|body|challenge|comments|topics|opportunity|examples|prompts|methodology|team structure|your experience|your role in this work|anything else/i.test(name);
-    return <label key={name} className={long?"field wide":"field"}><FieldLabel label={caption}/>{long
+    return <label key={name} className={long?"field wide":"field"}>{name==="Location" && captions.Country ? <FieldLabel label="Location notes (optional)"/> : caption}{long
       ? <textarea value={values[name]||""} maxLength={name==="Professional summary"?2600:12000} onChange={event=>change(name,event.target.value)}/>
       : <input type={name==="Confirmed time slot"?"datetime-local":"text"} value={name==="Confirmed time slot"?localDate(values[name]):values[name]||""} onChange={event=>change(name,name==="Confirmed time slot"&&event.target.value?new Date(event.target.value).toISOString():event.target.value)}/>} {help[name]&&<small>{help[name]}</small>}</label>;
   })}</div>;
@@ -177,10 +194,10 @@ function Profile({data,profile,section,setSection,act,navigate}) {
     </> : <>
       {stored.prefill&&<p>Pre-filled profile. Check and edit each field before submitting.</p>}
       {list ? <>{entries.map((entry,index)=><fieldset key={index}><legend>Entry {index+1}</legend>
-        <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} change={(name,value)=>change(entries.map((row,i)=>i===index?{...row,[name]:value}:row))}/>
+        <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} change={(name,value,reset)=>change(entries.map((row,i)=>i===index?{...row,...reset,[name]:value}:row))}/>
         <button className="link" onClick={()=>change(entries.filter((_,i)=>i!==index))}>Remove entry</button>
       </fieldset>)}<Action onClick={()=>change([...entries,{}])}>Add entry</Action></> :
-        <Fields fields={sections[section]||[]} values={draft[section]} masters={data.masters} help={help} change={(name,value)=>change({...draft[section],[name]:value})}/>}
+        <Fields fields={sections[section]||[]} values={draft[section]} masters={data.masters} help={help} change={(name,value,reset)=>change({...draft[section],...reset,[name]:value})}/>}
       <div className="section-toolbar editor-footer"><span role="status">{saveState}</span><div className="row-actions"><Action kind="secondary" disabled={names.indexOf(section)<1} onClick={()=>go(names[names.indexOf(section)-1])}>Previous</Action><Action onClick={()=>go(names[names.indexOf(section)+1])}>Save and continue</Action></div></div>
     </>}
   </section></div>;
@@ -188,12 +205,12 @@ function Profile({data,profile,section,setSection,act,navigate}) {
 
 function ProfilePreview({profile,masters,hideInactive}) {
   const display = value=>String(value||"").split(",").map(part=>masters.find(item=>item.id===part)?.name||part).join(", ");
-  return Object.keys(sections).map(name=><details key={name}><summary>{name}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}</dl>)}</details>);
+  return Object.keys(sections).map(name=><details key={name}><summary>{name}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{masterType(label)?display(value):displayField(label,value)}</dd></div>)}</dl>)}</details>);
 }
 
 function Fees({profile,act}) {
   const [value,set] = useState({basis:[],...profile.fees});
-  const change = (key,input)=>set(previous=>({...previous,[key]:input}));
+  const change = (key,input)=>{setModified(true);set(previous=>({...previous,[key]:input}));};
   const [modified,setModified] = useState(false);
   useEffect(()=>{
     if (!modified) return;
@@ -375,7 +392,7 @@ function Admin({view,data,act,refresh,upload}) {
       <label className="field"><span>Reminder hours before expiry</span><input type="number" min="1" max="720" value={form.reminderHours??48} onChange={event=>change("reminderHours",event.target.value)}/></label></div>
       {(form.kind==="Client calls"||form.format==="Article / Blog")&&<label className="field"><span>Scheduling URL</span><input required type="url" value={form.schedulingLink||""} onChange={event=>change("schedulingLink",event.target.value)}/></label>}
       {form.kind==="Proposals"&&<><Upload purpose="documents" label="Draft proposal and opportunity documents" required/><h3>Tailor the Your Inputs form</h3><Fields fields={contributions.Proposals.response.map(labelOf)} values={form.prompts} change={(key,value)=>change("prompts",{...form.prompts,[key]:value})}/></>}
-      {data.interests.filter(item=>item.active&&item.kind===form.kind).map(item=><label className="switch-row" key={item.user_id}><input type="checkbox" checked={(form.ids||[]).includes(item.user_id)} onChange={event=>change("ids",event.target.checked?[...(form.ids||[]),item.user_id]:(form.ids||[]).filter(id=>id!==item.user_id))}/><span>{catalystName(item.user_id)}<small>{Object.values(item.fields).filter(Boolean).join(" · ")}</small></span></label>)}
+      {data.interests.filter(item=>item.active&&item.kind===form.kind).map(item=><label className="switch-row" key={item.user_id}><input type="checkbox" checked={(form.ids||[]).includes(item.user_id)} onChange={event=>change("ids",event.target.checked?[...(form.ids||[]),item.user_id]:(form.ids||[]).filter(id=>id!==item.user_id))}/><span>{catalystName(item.user_id)}<small>{Object.entries(item.fields).filter(([,value])=>value).map(([key,value])=>displayField(key,value)).join(" · ")}</small></span></label>)}
       <button className="button primary" disabled={!form.ids?.length}>Share with selected Catalysts</button>
       </form>
     </section>
