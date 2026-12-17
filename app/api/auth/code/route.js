@@ -5,9 +5,10 @@ import { portalMail } from "@/lib/portal-mail";
 
 const generic = "If this address is invited, a sign-in code will be sent.";
 const digest = (id, code) => createHmac("sha256", process.env.SESSION_SECRET).update(`${id}:${code}`).digest("hex");
+const mayaDemoEmail = "maya.catalyst@impactbeacon.local";
 const demoAccounts = new Set([
   "catalyst@impactbeacon.local",
-  "maya.catalyst@impactbeacon.local",
+  mayaDemoEmail,
   "daniel.catalyst@impactbeacon.local",
   "sofia.catalyst@impactbeacon.local",
   "neha.catalyst@impactbeacon.local",
@@ -51,8 +52,10 @@ export async function POST(request) {
       const code = String(randomInt(100000,1000000));
       const deliver = await transaction(async client => {
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [email]);
-        const recent = (await client.query("SELECT count(*)::int AS count, bool_or(created_at > now()-interval '30 seconds') AS soon FROM portal_signin_codes WHERE email=$1 AND created_at>now()-interval '1 hour'",[email])).rows[0];
-        if (recent.count >= 5 || recent.soon) return null;
+        if (context !== "Staging" || email !== mayaDemoEmail) {
+          const recent = (await client.query("SELECT count(*)::int AS count, bool_or(created_at > now()-interval '30 seconds') AS soon FROM portal_signin_codes WHERE email=$1 AND created_at>now()-interval '1 hour'",[email])).rows[0];
+          if (recent.count >= 5 || recent.soon) return null;
+        }
         const user = (await client.query("SELECT id FROM users u WHERE lower(email)=$1 AND role='catalyst' AND (status='active' OR (status='invited' AND EXISTS (SELECT 1 FROM invites WHERE user_id=u.id AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now())))",[email])).rows[0];
         const record = (await client.query("INSERT INTO portal_signin_codes(email) VALUES($1) RETURNING id",[email])).rows[0];
         if (user) await client.query("UPDATE portal_signin_codes SET digest=$2 WHERE id=$1",[record.id,digest(record.id,code)]);
