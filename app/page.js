@@ -105,7 +105,9 @@ function Login({refresh}) {
         await request(staff?"/api/auth/login":"/api/auth/code",staff?{email,password:credential,newPassword}:{email,code:credential});
         await refresh();
       } else {
-        const data = await request("/api/auth/code",demoKeyRequired?{email,demoKey}:{email});
+        const linkKey = new URLSearchParams(window.location.hash.slice(1)).get("demo");
+        const accessKey = demoKeyRequired ? demoKey : linkKey;
+        const data = await request("/api/auth/code",accessKey?{email,demoKey:accessKey}:{email});
         setDemoCode(data.demoCode || "");
         setNotice(data.message);
         setSent(true);
