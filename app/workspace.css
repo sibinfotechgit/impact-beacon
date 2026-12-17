@@ -1,19 +1,28 @@
 /* The Phase 1 workspace shares the public Impact Beacon brand palette. */
 .portal.phase-one {
   --surface: #fff;
-  --subtle: #f6f8fd;
-  --sidebar-bg: #16213c;
+  --subtle: #f5f8ff;
+  --workspace-border: #d9e3f8;
   grid-template-columns: 244px minmax(0, 1fr);
-  background: var(--canvas);
+  background: #f4f7ff;
 }
 
 .portal.phase-one .sidebar {
-  background: var(--sidebar-bg);
+  isolation: isolate;
+  background: var(--beacon-blue-gradient);
   padding: 1.75rem 1rem 1rem;
-  overflow-y: auto;
+  overflow: hidden auto;
+}
+.portal.phase-one .sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle at 114% 86%, transparent 0 112px, var(--beacon-ring) 113px 148px, transparent 149px);
+  pointer-events: none;
 }
 .phase-one .portal-brand { padding: 0 .8rem 1.5rem; }
-.phase-one .portal-brand small { font-size: .8125rem; }
+.phase-one .portal-brand small { color: #edf2ff; font-size: .8125rem; }
 .phase-one .sidebar nav { gap: .35rem; }
 .phase-one .sidebar nav button {
   min-height: 46px;
@@ -23,6 +32,8 @@
   text-align: left;
   white-space: normal;
 }
+.phase-one .sidebar nav button:not(.active) { color: #fff; }
+.phase-one .sidebar nav button:not(.active):hover { background: rgb(255 255 255 / 16%); }
 .phase-one .sidebar nav button.active { font-weight: 750; }
 .workspace-user {
   border-top: 1px solid #ffffff29;
@@ -45,7 +56,7 @@
 }
 .workspace-user strong, .workspace-user small { display: block; overflow-wrap: anywhere; }
 .workspace-user strong { font-size: .875rem; }
-.workspace-user small { color: #c0cce6; font-size: .75rem; margin-top: .2rem; }
+.workspace-user small { color: #edf2ff; font-size: .75rem; margin-top: .2rem; }
 .phase-one .workspace {
   width: 100%;
   max-width: 1540px;
@@ -84,6 +95,12 @@
 }
 .portal-header-heading { min-width: 0; }
 .portal-sticky-header p { margin-top: .2rem; font-size: .875rem; }
+.portal.phase-one .workspace .portal-sticky-header {
+  border-color: var(--workspace-border);
+  border-inline-start: 4px solid var(--green);
+  border-radius: 16px;
+  background: linear-gradient(100deg, #fff 54%, #edf3ff);
+}
 .portal-header-actions { display: flex; gap: .45rem; flex-shrink: 0; }
 .workspace-icon-button {
   display: grid;
@@ -96,6 +113,8 @@
   background: #fff;
 }
 .workspace-icon-button:hover { background: var(--mint); }
+.phase-one .workspace-icon-button { border-color: #cfddfa; background: #f4f7ff; }
+.phase-one .workspace-icon-button:hover { background: #e4edff; }
 .workspace-icon-button:disabled { opacity: .55; cursor: wait; }
 .portal .workspace :is(button, a, input, select, textarea, summary) { scroll-margin-top: 8rem; }
 .workspace-notice {
@@ -117,7 +136,7 @@
   min-width: 0;
   padding: clamp(1.1rem, 2.4vw, 2rem);
   border-radius: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--workspace-border);
   background: var(--surface);
   box-shadow: 0 3px 12px #17284209;
 }
@@ -138,7 +157,11 @@
 .section-toolbar > .field { width: min(100%, 225px); }
 .workspace-columns { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
 .workspace-stack { min-width: 0; display: grid; gap: 1.25rem; }
-.workspace-welcome { gap: 1rem; min-height: 140px; }
+.workspace-welcome {
+  gap: 1rem;
+  min-height: 140px;
+  background: radial-gradient(circle at 84% 130%, transparent 0 110px, var(--beacon-ring) 111px 142px, transparent 143px), var(--beacon-blue-gradient);
+}
 .workspace-welcome h2 { font-size: clamp(1.75rem, 3vw, 2.4rem); }
 .workspace-welcome p { margin-top: .35rem; }
 .phase-one .announcement-card { border-inline-start: 5px solid #e1cb16; }
@@ -257,7 +280,7 @@
 .phase-one .contribution-nav { padding: .7rem; }
 .phase-one .contribution-nav nav { display: flex; flex-wrap: wrap; gap: .3rem; }
 .phase-one .contribution-nav nav button { color: #364b6d; font-size: .875rem; min-height: 44px; }
-.phase-one .contribution-nav nav [aria-current] { color: #123e95; background: #eaf0ff; }
+.phase-one .contribution-nav nav [aria-current] { color: #0640bf; background: #e9f0ff; }
 .phase-one details > summary { line-height: 1.55; overflow-wrap: anywhere; }
 .phase-one details[open] > summary { color: #173c84; margin-bottom: .75rem; }
 .phase-one .list-row { gap: .65rem; overflow-wrap: anywhere; }
@@ -330,6 +353,7 @@
 }
 @media (max-width: 900px) {
   .portal.phase-one .sidebar { padding: .55rem 1rem; position: static; }
+  .portal.phase-one .sidebar::before { display: none; }
   .phase-one .sidebar nav { overflow-x: auto; flex-wrap: nowrap; }
   .phase-one .sidebar nav button { white-space: nowrap; min-height: 40px; }
   .workspace-user { display: none; }

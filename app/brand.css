@@ -18,13 +18,18 @@ h1, h2, h3, .brand-large, .side-brand {
   font-family: Outfit, Inter, system-ui, sans-serif;
 }
 
+:root {
+  --beacon-blue-gradient: linear-gradient(155deg, #1c55e0 0%, #084be4 54%, #0639b1 100%);
+  --beacon-ring: rgb(255 255 255 / 12%);
+}
+
 .login-page { background: #fefdfc; }
 .login-story {
-  background: linear-gradient(155deg, #1c55e0 0%, #084be4 54%, #0639b1 100%);
+  background: var(--beacon-blue-gradient);
   justify-content: flex-start;
   gap: clamp(3rem, 7vh, 6rem);
 }
-.login-story::after { border-color: rgb(255 255 255 / 12%); pointer-events: none; }
+.login-story::after { border-color: var(--beacon-ring); pointer-events: none; }
 .login-story > * { position: relative; z-index: 1; }
 .login-story h1 { font-weight: 650; }
 .login-story p, .welcome p { color: #edf2ff; }
