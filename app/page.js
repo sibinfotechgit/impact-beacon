@@ -103,7 +103,7 @@ function Login({refresh}) {
       {sent&&<div className="row-actions"><button className="link" type="button" disabled={busy} onClick={()=>submit(null,true)}>Resend code</button><button className="link" type="button" onClick={()=>{setSent(false);setCredential("");setNotice("");setDemoCode("");}}>Use a different email</button></div>}
       <button className="link" type="button" onClick={()=>{setStaff(!staff);setSent(false);setCredential("");setNotice("");}}>{staff?"Use an email code":"Staff or temporary password sign-in"}</button>
       {notice&&<p role="status">{notice}</p>}
-      {sent&&!staff&&demoCode&&<p role="status">Local demo code <strong>{demoCode}</strong></p>}
+      {sent&&!staff&&demoCode&&<p role="status">Demo code <strong>{demoCode}</strong></p>}
       {process.env.NEXT_PUBLIC_PORTAL_CONTACT&&<p>Need access? Contact <a href={`mailto:${process.env.NEXT_PUBLIC_PORTAL_CONTACT}`}>{process.env.NEXT_PUBLIC_PORTAL_CONTACT}</a>.</p>}
     </form>
   </main>;

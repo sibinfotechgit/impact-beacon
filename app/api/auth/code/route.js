@@ -14,14 +14,20 @@ const demoAccounts = new Set([
   "james.catalyst@impactbeacon.local"
 ]);
 
-function showDemoCode(request, email) {
-  return process.env.NODE_ENV === "development" &&
-    process.env.PORTAL_SHOW_DEMO_CODE === "true" &&
-    process.env.PORTAL_TEST_INBOX === "true" &&
-    !process.env.SMTP_HOST &&
-    request.headers.get("host") === "127.0.0.1:3000" &&
-    request.headers.get("origin") === "http://127.0.0.1:3000" &&
-    demoAccounts.has(email);
+function demoContext(request, email) {
+  if (process.env.PORTAL_SHOW_DEMO_CODE !== "true" || process.env.SMTP_HOST || !demoAccounts.has(email)) return null;
+  const host = request.headers.get("host");
+  const origin = request.headers.get("origin");
+
+  if (process.env.NODE_ENV === "development" && process.env.PORTAL_TEST_INBOX === "true" &&
+      host === "127.0.0.1:3000" && origin === "http://127.0.0.1:3000") return "Local";
+
+  // The staging branch must stay behind Vercel Authentication.
+  const stagingHost = process.env.VERCEL_BRANCH_URL;
+  if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF === "staging" &&
+      stagingHost && host === stagingHost && origin === `https://${stagingHost}`) return "Staging";
+
+  return null;
 }
 
 export async function POST(request) {
@@ -43,8 +49,9 @@ export async function POST(request) {
         return Boolean(user);
       });
       if (deliver) {
-        if (showDemoCode(request, email)) {
-          return Response.json({message:"Local demo only. No email was sent.",demoCode:code}, {
+        const context = demoContext(request, email);
+        if (context) {
+          return Response.json({message:`${context} demo only. No email was sent.`,demoCode:code}, {
             headers:{"Cache-Control":"no-store"}
           });
         }
