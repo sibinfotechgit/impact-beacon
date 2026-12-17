@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-export default function MultiSelect({label,caption,options,values,onChange,help,single=false,disabled=false,placeholder,clearable=true}) {
+export default function MultiSelect({label,caption,options,values,onChange,help,single=false,disabled=false,placeholder,clearable=true,children}) {
   const id=useId();
   const [open,setOpen]=useState(false);
   const [search,setSearch]=useState("");
@@ -9,6 +9,7 @@ export default function MultiSelect({label,caption,options,values,onChange,help,
   const searchInput=useRef(null);
   const visibleOptions=options.filter(option=>!option.disabled);
   const selected=values.filter(value=>visibleOptions.some(option=>option.value===value));
+  const triggerText=selected.length?(single?visibleOptions.find(option=>option.value===selected[0]).label:`${selected.length} selected`):placeholder||(single?"Select":"Select options");
   const normalize=value=>value.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
   const term=normalize(search.trim());
   const matches=visibleOptions.filter(option=>normalize(option.searchText||option.label).includes(term));
@@ -44,7 +45,7 @@ export default function MultiSelect({label,caption,options,values,onChange,help,
     <span id={id+"-label"}>{caption||label}</span>
     <div className="multi-control">
       <button ref={trigger} className="multi-trigger" type="button" disabled={disabled} aria-label={`Choose ${label}`} aria-expanded={open&&!disabled} aria-controls={open&&!disabled?id+"-options":undefined} onClick={()=>open?close():setOpen(true)}>
-        <span>{selected.length?(single?visibleOptions.find(option=>option.value===selected[0]).label:`${selected.length} selected`):placeholder||(single?"Select":"Select options")}</span><span aria-hidden="true">⌄</span>
+        <span className="multi-trigger-value" title={single?triggerText:undefined}>{triggerText}</span><span aria-hidden="true">⌄</span>
       </button>
       {!single&&selected.length>0&&<div className="multi-chips">{selected.map(value=>{
         const name=visibleOptions.find(item=>item.value===value).label;
@@ -52,6 +53,7 @@ export default function MultiSelect({label,caption,options,values,onChange,help,
           {name}<span aria-hidden="true">×</span>
         </button>;
       })}</div>}
+      {children}
       {open&&!disabled&&<div className="multi-panel" id={id+"-options"} role="group" aria-labelledby={id+"-label"}>
         <input ref={searchInput} type="search" aria-label={`Search ${label}`} placeholder="Search options" value={search} onChange={event=>setSearch(event.target.value)} />
         <div className="multi-options">{shown.length?shown.map(option=>single?

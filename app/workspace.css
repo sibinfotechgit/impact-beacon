@@ -270,12 +270,15 @@
 .category-list { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .75rem; }
 .category-list button { border: 1px solid var(--line); background: var(--subtle); border-radius: 999px; padding: .4rem .7rem; color: var(--ink); font-size: .875rem; }
 .category-list button[aria-pressed=true] { border-color: #95b0eb; background: #eaf0ff; color: #143d91; }
+.multi-field { min-width: 0; }
 .multi-control { position: relative; min-width: 0; }
 .multi-trigger {
   display: flex; align-items: center; justify-content: space-between; gap: .6rem;
-  width: 100%; min-height: 46px; padding: .65rem .8rem; border: 1px solid #bac8df;
-  border-radius: .625rem; background: #fff; color: var(--ink); font-weight: 450; text-align: left;
+  width: 100%; min-width: 0; min-height: 46px; padding: .65rem .8rem; border: 1px solid #bac8df;
+  border-radius: .625rem; background: #fff; color: var(--ink); font-size: 1rem; font-weight: 450; line-height: 1.35; text-align: left;
 }
+.multi-trigger-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-trigger > [aria-hidden] { flex: none; }
 .multi-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
 .multi-chips button {
   display: inline-flex; align-items: center; gap: .45rem; max-width: 100%; min-height: 32px;
@@ -289,6 +292,7 @@
 }
 .multi-options { max-height: 14rem; overflow: auto; margin-block: .35rem; }
 .multi-options label { display: flex; gap: .55rem; align-items: center; min-height: 40px; padding: .35rem .4rem; border-radius: .4rem; }
+.multi-options label > span, .multi-options button { overflow-wrap: anywhere; }
 .multi-options label:hover, .multi-options label:focus-within { background: #eaf0ff; }
 .multi-options button { display: block; width: 100%; min-height: 40px; padding: .35rem .5rem; border: 0; border-radius: .4rem; background: transparent; color: var(--ink); text-align: left; }
 .multi-options button:is(:hover, :focus-visible, [aria-pressed=true]) { background: #eaf0ff; }

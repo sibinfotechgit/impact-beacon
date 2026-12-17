@@ -10,15 +10,14 @@ export default function SelectField({ label, caption, options, value, onChange, 
   if (text && !match && !custom) choices.unshift({ value: text, label: text });
   if (other) choices.unshift({ value: "", label: other });
 
-  return <div className="select-field">
-    <MultiSelect label={label} caption={caption} options={choices} values={custom ? [""] : text ? [match?.value ?? text] : []}
+  return <MultiSelect label={label} caption={caption} options={choices} values={custom ? [""] : text ? [match?.value ?? text] : []}
       single disabled={disabled} placeholder={placeholder} help={help} clearable={clearable} onChange={selected => {
         const useOther = Boolean(other && selected.length && selected[0] === "");
         setEnterOther(useOther);
         onChange(selected[0] || "");
-      }}/>
-    {custom && <label className="field custom-choice"><span>Enter {label.toLowerCase()}</span>
-      <input value={text} disabled={disabled} onChange={event => onChange(event.target.value)}/>
-    </label>}
-  </div>;
+      }}>
+      {custom && <label className="field custom-choice"><span>Enter {label.toLowerCase()}</span>
+        <input value={text} disabled={disabled} onChange={event => onChange(event.target.value)}/>
+      </label>}
+    </MultiSelect>;
 }
