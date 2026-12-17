@@ -1,5 +1,6 @@
 import "./globals.css";
 import "./brand.css";
+import "./workspace.css";
 
 export const metadata = {
   title: "Impact Beacon Catalyst Portal",

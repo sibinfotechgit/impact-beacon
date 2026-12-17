@@ -1,5 +1,7 @@
 "use client";
 
+import WorkspaceHeader from "../workspace-header";
+
 import { useEffect, useState } from "react";
 
 const blankRfp={title:"",client_name:"",summary:"",scope:"",required_skills:"",attachment_urls:"",response_deadline:"",expected_start_date:"",budget_min:"",budget_max:"",budget_currency:"INR",visibility:"restricted"};
@@ -17,7 +19,32 @@ function MasterSelect({label,options,value,onChange,placeholder="Select values"}
 
 function Login({onLogin}){const [form,setForm]=useState({email:"",password:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);async function submit(e){e.preventDefault();setBusy(true);setError("");try{await api("/api/auth/login",{method:"POST",body:JSON.stringify(form)});onLogin()}catch(err){setError(err.message)}finally{setBusy(false)}}return <main className="login-page"><section className="login-story"><div className="brand-large"><span>IB</span><strong>Impact Beacon</strong></div><div><p className="eyebrow light">CATALYST NETWORK</p><h1>Build stronger project teams, faster.</h1><p>One secure workspace for catalyst profiles, project opportunities, responses and bid-ready teams.</p></div><small>Private workspace · Impact Beacon</small></section><form className="login-card" onSubmit={submit}><p className="eyebrow">WELCOME BACK</p><h2>Sign in to the portal</h2><p>Use your Impact Beacon account to continue.</p>{error&&<div className="alert error">{error}</div>}<Field label="Email address"><input type="email" autoComplete="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required/></Field><Field label="Password"><input type="password" autoComplete="current-password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} required/></Field><Button disabled={busy}>{busy?"Signing in…":"Sign in"}</Button></form></main>}
 
-function Shell({data,reload,onLogout}){const admin=data.user.role!=="catalyst";const items=admin?["Overview","Catalysts","RFPs","Responses","Settings","Activity"]:["Overview","My profile","Opportunities","Notifications"];const [view,setView]=useState("Overview");const icons={Overview:"⌂",Catalysts:"◎",RFPs:"▤",Responses:"✓",Settings:"⚙",Activity:"◷","My profile":"◉",Opportunities:"▤",Notifications:"◇"};return <div className="portal"><aside className="sidebar"><div className="side-brand"><span>IB</span><div><strong>Impact Beacon</strong><small>Catalyst Portal</small></div></div><nav>{items.map(item=><button key={item} className={view===item?"active":""} onClick={()=>setView(item)}><i>{icons[item]}</i>{item}</button>)}</nav><div className="side-user"><div className="avatar">{data.user.name.split(" ").map(x=>x[0]).slice(0,2).join("")}</div><div><strong>{data.user.name}</strong><small>{roleName(data.user.role)}</small></div><button onClick={onLogout}>↪</button></div></aside><div className="workspace"><header className="workspace-header"><div><p className="eyebrow">{admin?"ADMIN WORKSPACE":"CATALYST WORKSPACE"}</p><h1>{view}</h1></div><button className="icon-button" onClick={reload}>↻</button></header>{admin?<AdminView view={view} data={data} reload={reload}/>:<CatalystView view={view} data={data} reload={reload}/>}</div></div>}
+function Shell({data,reload,onLogout}){
+  const admin=data.user.role!=="catalyst";
+  const items=admin?["Overview","Catalysts","RFPs","Responses","Settings","Activity"]:["Overview","My profile","Opportunities","Notifications"];
+  const [view,setView]=useState("Overview");
+  const [signingOut,setSigningOut]=useState(false);
+  const [signOutError,setSignOutError]=useState("");
+  const icons={Overview:"⌂",Catalysts:"◎",RFPs:"▤",Responses:"✓",Settings:"⚙",Activity:"◷","My profile":"◉",Opportunities:"▤",Notifications:"◇"};
+  async function signOut() {
+    setSigningOut(true);
+    setSignOutError("");
+    try {await onLogout();}
+    catch(error){setSignOutError(error.message);}
+    finally{setSigningOut(false);}
+  }
+  return <div className="portal">
+    <aside className="sidebar"><div className="side-brand"><span>IB</span><div><strong>Impact Beacon</strong><small>Catalyst Portal</small></div></div>
+      <nav aria-label="Workspace pages">{items.map(item=><button type="button" key={item} className={view===item?"active":""} aria-current={view===item?"page":undefined} onClick={()=>setView(item)}><i aria-hidden="true">{icons[item]}</i>{item}</button>)}</nav>
+      <div className="side-user"><div className="avatar">{data.user.name.split(" ").map(name=>name[0]).slice(0,2).join("")}</div><div><strong>{data.user.name}</strong><small>{roleName(data.user.role)}</small></div></div>
+    </aside>
+    <main className="workspace">
+      <WorkspaceHeader title={view} description={admin?"Admin workspace":"Catalyst workspace"} onRefresh={reload} onSignOut={signOut} signingOut={signingOut}/>
+      {signOutError&&<p role="alert">{signOutError}</p>}
+      {admin?<AdminView view={view} data={data} reload={reload}/>:<CatalystView view={view} data={data} reload={reload}/>}
+    </main>
+  </div>;
+}
 function AdminView({view,data,reload}){if(view==="Overview")return <AdminOverview data={data}/>;if(view==="Catalysts")return <Catalysts data={data} reload={reload}/>;if(view==="RFPs")return <Rfps data={data} reload={reload}/>;if(view==="Responses")return <Responses data={data} reload={reload}/>;if(view==="Settings")return <Settings data={data} reload={reload}/>;return <Activity data={data}/>}
 function AdminOverview({data}){const stats=[["Catalysts",data.stats.catalysts,"Network members"],["Approved profiles",data.stats.approved,"Ready for bids"],["Open RFPs",data.stats.open_rfps,"Accepting responses"],["Responses",data.stats.responses,"Across all projects"]];return <><section className="welcome"><div><h2>Your catalyst network at a glance</h2><p>Review profiles, manage opportunities and build confirmed teams from one place.</p></div><Badge>System online</Badge></section><div className="metric-grid">{stats.map(([l,v,h])=><article className="metric" key={l}><span>{l}</span><strong>{v}</strong><small>{h}</small></article>)}</div><div className="dashboard-grid"><section className="card"><div className="card-head"><h2>Recent RFPs</h2></div>{data.rfps.length?data.rfps.slice(0,5).map(r=><div className="list-row" key={r.id}><div><strong>{r.title}</strong><small>{r.client_name} · Deadline {fmtDate(r.response_deadline)}</small></div><div className="list-meta"><span>{r.response_count} responses</span><Badge tone={r.status==="open"?"green":"gray"}>{r.status}</Badge></div></div>):<Empty>No RFPs have been created yet.</Empty>}</section><section className="card"><div className="card-head"><h2>Profile pipeline</h2></div>{["invited","profile_in_progress","pending_review","approved","inactive"].map(status=>{const count=data.catalysts.filter(c=>c.status===status).length;return <div className="pipeline" key={status}><span>{status.replaceAll("_"," ")}</span><div><i style={{width:`${Math.max(5,count/Math.max(1,data.catalysts.length)*100)}%`}}/></div><b>{count}</b></div>})}</section></div></>}
 

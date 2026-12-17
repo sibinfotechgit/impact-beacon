@@ -2,7 +2,7 @@ import { currentUser, hashPassword } from "@/lib/auth";
 import { randomBytes } from "node:crypto";
 import { notify, audit } from "@/lib/audit";
 import { query, transaction } from "@/lib/db";
-import { sections, repeatable, contributions, stages, feedbackCategories, cleanFields, missingProfile, feeBasis, selfService, referralTypes, topicFields } from "@/lib/phase-one";
+import { sections, repeatable, contributions, stages, feedbackCategories, cleanFields, missingProfile, masterType, isMasterMultiSelect, visibleMasterSelections, feeBasis, selfService, referralTypes, topicFields } from "@/lib/phase-one";
 import { contributionUploads } from "@/lib/contribution-files";
 
 const own = (object,key) => Object.hasOwn(object,key);
@@ -11,7 +11,6 @@ const text = (value) => typeof value === "string" ? value.trim().slice(0,12000) 
 const json = (value) => JSON.stringify(value);
 const rows = async (sql,params) => (await query(sql,params)).rows;
 const publicUpdates = "SELECT u.* FROM portal_updates u JOIN portal_categories c ON c.id=u.category_id WHERE c.visible AND u.published AND u.publish_at<=now() AND (u.expires_at IS NULL OR u.expires_at>now())";
-const masterType = name => /(^| )sector(s)?$|^industry$/i.test(name) ? "sector" : /expertise|functional areas/i.test(name) ? "skill" : name==="Project category" ? "service_category" : "";
 const normalizeKind = kind => kind==="Introductions" ? "Grow the Circle" : kind;
 
 async function saveFiles(client,userId,entryId,files,allowed,required=[]) {
@@ -52,14 +51,17 @@ function secureUrl(value) {
 async function validateSelections(client,value,previous) {
   const entries = [value].flat();
   const old = [previous||{}].flat();
-  const masters = (await client.query("SELECT id,type,active FROM taxonomies")).rows;
+  const selectedIds=[...new Set(entries.flatMap(entry=>Object.entries(entry).flatMap(([name,value])=>masterType(name)&&value?value.split(","):[])))];
+  if(!selectedIds.length)return;
+  const masters = (await client.query("SELECT id,type,active FROM taxonomies WHERE id::text=ANY($1::text[]) ORDER BY id FOR SHARE",[selectedIds])).rows;
   for (const [index,entry] of entries.entries()) {
     for (const [name,value] of Object.entries(entry)) {
       const type = masterType(name);
       if (!type || !value) continue;
       for (const id of value.split(",")) {
-        if (!masters.some(item=>item.id===id&&item.type===type&&(item.active||old[index]?.[name]?.split(",").includes(id)))) throw invalid("Select a valid value from the master list.");
+        if (!masters.some(item=>item.id===id&&item.type===type&&(item.active||isMasterMultiSelect(name)||old[index]?.[name]?.split(",").includes(id)))) throw invalid("Select a valid value from the master list.");
       }
+      entry[name] = visibleMasterSelections(name,value,masters);
     }
   }
 }
@@ -108,7 +110,8 @@ async function catalystAction(client,user,action,data,files) {
     await client.query("INSERT INTO portal_profiles(user_id) VALUES($1) ON CONFLICT DO NOTHING",[user.id]);
     const profile = (await client.query("SELECT * FROM portal_profiles WHERE user_id=$1 FOR UPDATE",[user.id])).rows[0];
     if (action === "submit") {
-      const pending = missingProfile(profile.sections,profile.fees);
+      const masters = (await client.query("SELECT id,type,active FROM taxonomies WHERE active ORDER BY id FOR SHARE")).rows;
+      const pending = missingProfile(profile.sections,profile.fees,masters);
       if (pending.length || data.accurate !== true || data.storage !== true) throw invalid("Complete all mandatory fields and confirm both consent statements.");
       await client.query("UPDATE portal_profiles SET status='submitted',confirmed_at=now(),sections=sections || $2::jsonb,updated_at=now() WHERE user_id=$1",[user.id,json({consent:{accurate:true,storage:true,alerts:data.alerts===true}})]);
       return;
@@ -135,9 +138,8 @@ async function catalystAction(client,user,action,data,files) {
       await notifyStaff(client,user,"Catalyst interest withdrawn",`${user.name} withdrew interest in ${data.kind}.`);
       return;
     }
-    const fields = required(data.fields,contributions[data.kind].interest);
+    const fields = await required(client,data.fields,contributions[data.kind].interest);
     if(data.kind==="Grow the Circle"&&!fields["Introductions you can make"].split("|").every(value=>referralTypes.includes(value))) throw invalid("Choose a valid referral type.");
-    await validateSelections(client,fields);
     await client.query("INSERT INTO portal_interests(user_id,kind,fields) VALUES($1,$2,$3) ON CONFLICT(user_id,kind) DO UPDATE SET fields=EXCLUDED.fields,active=true,updated_at=now()",[user.id,data.kind,json(fields)]);
     await notifyStaff(client,user,"Catalyst expression of interest",`${user.name} updated interest in ${data.kind}.`);
     return;
@@ -147,10 +149,9 @@ async function catalystAction(client,user,action,data,files) {
     if(!selfService.includes(kind)) throw invalid("Choose a self-service contribution.");
     const interest=(await client.query("SELECT fields FROM portal_interests WHERE user_id=$1 AND kind=$2 AND active",[user.id,kind])).rows[0];
     if(!interest) throw invalid("Save an active Expression of Interest first.");
-    const response=required(data.fields,contributions[kind].response);
+    const response=await required(client,data.fields,contributions[kind].response);
     if(kind==="Grow the Circle" && !interest.fields["Introductions you can make"]?.split("|").includes(response["Referral type"])) throw invalid("Choose a referral type from your Expression of Interest.");
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(response.Email||response["Reference email"])) throw invalid("Enter a valid contact email.");
-    await validateSelections(client,response);
     const entry=(await client.query("INSERT INTO portal_engagements(user_id,kind,title,brief,stage,response,workflow) VALUES($1,$2,$3,'',$4,$5,'{\"version\":2}') RETURNING id",[user.id,kind,response.Title,kind==="Case studies"?"submitted":"received",json(response)])).rows[0];
     await saveFiles(client,user.id,entry.id,files,["supporting","cover"]);
     await notifyStaff(client,user,"New Catalyst contribution",`${user.name} submitted a contribution in ${kind}.`);
@@ -183,13 +184,13 @@ async function catalystAction(client,user,action,data,files) {
       if(stage==="draft changes requested"&&!text(data.comment)) throw invalid("Describe the changes you would like.");
     } else if(workflow.version!==2) {
       if(!["shared","changes requested"].includes(entry.stage)||!contributions[kind]) throw invalid("This response is closed.");
-      response=required(data.fields, contributions[kind].response);
+      response=await required(client,data.fields,contributions[kind].response,entry.response);
       stage=kind==="Client calls"?"briefing call booked":kind==="Proposals"?"inputs submitted":"submitted";
     } else if(kind==="Thought leadership"&&["confirmed","changes requested"].includes(entry.stage)) {
       if(entry.stage==="confirmed"&&Date.parse(workflow.inputsDue)<Date.now()) throw invalid("The input deadline has passed.");
       const route=workflow.format==="Article / Blog"?data.route:"Session details";
       if(!Object.hasOwn(topicFields,route)||(workflow.format==="Article / Blog"&&route==="Session details")) throw invalid("Choose how to contribute.");
-      response=required(data.fields,topicFields[route]);
+      response=await required(client,data.fields,topicFields[route]);
       workflow.route=route;
       const requiredFiles=route==="Write it"?["article"]:route==="Voice note"?["audio","transcript"]:[];
       await saveFiles(client,user.id,entry.id,files,[...requiredFiles,"cover","supporting"],requiredFiles);
@@ -199,17 +200,16 @@ async function catalystAction(client,user,action,data,files) {
         await saveFiles(client,user.id,entry.id,files,["inputs","supporting"],["inputs"]);
         response={"Submission method":"Uploaded file"};
       } else {
-        response=required(data.fields,contributions.Proposals.response);
+        response=await required(client,data.fields,contributions.Proposals.response);
         await saveFiles(client,user.id,entry.id,files,["supporting"]);
       }
       stage="inputs submitted";
     } else if(kind==="Client calls"&&entry.stage==="confirmed") {
-      response=required(data.fields,contributions[kind].response);
+      response=await required(client,data.fields,contributions[kind].response);
       stage="briefing call booked";
     } else if(kind==="Case studies"&&entry.stage==="changes requested") {
-      response=required(data.fields,contributions[kind].response);
+      response=await required(client,data.fields,contributions[kind].response,entry.response);
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(response["Reference email"])) throw invalid("Enter a valid reference email.");
-      await validateSelections(client,response,entry.response);
       await saveFiles(client,user.id,entry.id,files,["supporting","cover"]);
       stage="submitted";
     } else throw invalid("This contribution is unavailable for response.");
@@ -229,8 +229,9 @@ async function catalystAction(client,user,action,data,files) {
   throw invalid("Unknown action.");
 }
 
-function required(input, fields) {
+async function required(client, input, fields, previous) {
   const values = cleanFields(input,fields);
+  await validateSelections(client,values,previous);
   if (fields.some(field=>field.endsWith("*")&&!values[field.slice(0,-1)])) throw invalid("Complete all mandatory fields.");
   return values;
 }

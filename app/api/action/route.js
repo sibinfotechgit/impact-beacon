@@ -188,17 +188,46 @@ const actions = {
 
   async addTaxonomy(client,user,data) {
     requireRole(user,["super_admin"]);
-    const result=await client.query("INSERT INTO taxonomies(type,name) VALUES($1,$2) ON CONFLICT(type,name) DO UPDATE SET active=true RETURNING *",[data.type,data.name]);
+    const name=typeof data.name==="string"?data.name.trim():"";
+    if(!["skill","sector","service_category"].includes(data.type)||!name||name.length>120) throw new Error("Choose a list and enter a name of up to 120 characters.");
+    const result=await client.query("INSERT INTO taxonomies(type,name) VALUES($1,$2) ON CONFLICT(type,name) DO UPDATE SET active=true RETURNING *",[data.type,name]);
     await audit(client,user.id,"taxonomy.saved","taxonomy",result.rows[0].id);
     return result.rows[0];
   },
 
   async updateTaxonomy(client,user,data) {
     requireRole(user,["super_admin"]);
-    const result=await client.query("UPDATE taxonomies SET name=$2,active=$3 WHERE id=$1 RETURNING *",[data.id,String(data.name||"").trim(),Boolean(data.active)]);
+    const name=typeof data.name==="string"?data.name.trim():"";
+    if(!name||name.length>120||typeof data.active!=="boolean") throw new Error("Enter a name of up to 120 characters and a valid visibility setting.");
+    let result;
+    try {
+      result=await client.query("UPDATE taxonomies SET name=$2,active=$3 WHERE id=$1 RETURNING *",[data.id,name,data.active]);
+    } catch(error) {
+      if(error.code==="23505") throw new Error("This name is already used in the same list.");
+      throw error;
+    }
     if(!result.rows[0]) throw new Error("Master value not found.");
     await audit(client,user.id,"taxonomy.updated","taxonomy",data.id,{active:Boolean(data.active)});
     return result.rows[0];
+  },
+
+  async deleteTaxonomy(client,user,data) {
+    requireRole(user,["super_admin"]);
+    const master=(await client.query("SELECT id,name,type FROM taxonomies WHERE id=$1 FOR UPDATE",[data.id])).rows[0];
+    if(!master) throw new Error("Master value not found.");
+    const usage=await client.query(`SELECT
+      EXISTS(SELECT 1 FROM catalyst_taxonomies WHERE taxonomy_id=$1) OR
+      EXISTS(SELECT 1 FROM rfp_taxonomies WHERE taxonomy_id=$1) OR
+      EXISTS(SELECT 1 FROM portal_profiles WHERE strpos(sections::text,$1::uuid::text)>0) OR
+      EXISTS(SELECT 1 FROM portal_interests WHERE strpos(fields::text,$1::uuid::text)>0) OR
+      EXISTS(SELECT 1 FROM portal_engagements WHERE strpos(response::text,$1::uuid::text)>0) OR
+      EXISTS(SELECT 1 FROM profile_revisions WHERE strpos(snapshot::text,$1::uuid::text)>0) OR
+      EXISTS(SELECT 1 FROM catalyst_profiles WHERE ($2='skill' AND $3=ANY(skills)) OR ($2='sector' AND $3=ANY(sectors))) OR
+      EXISTS(SELECT 1 FROM rfps WHERE $2='skill' AND $3=ANY(required_skills)) AS used`,[master.id,master.type,master.name]);
+    if(usage.rows[0].used) throw Object.assign(new Error("This master value is in use. Hide it to keep existing records intact."),{status:409});
+    await client.query("DELETE FROM taxonomies WHERE id=$1",[master.id]);
+    await audit(client,user.id,"taxonomy.deleted","taxonomy",master.id,{name:master.name,type:master.type});
+    return {ok:true};
   },
 
   async importCatalysts(client,user,data) {
@@ -272,7 +301,7 @@ export async function POST(request) {
     const user=await currentUser();
     if(!user) return NextResponse.json({error:"Please sign in."},{status:401});
     const {action,data={}}=await request.json();
-    if (process.env.ENABLE_LEGACY_RFP !== "true" && !["inviteCatalyst","importCatalysts","addTaxonomy","updateTaxonomy","createAdmin","saveTemplate"].includes(action)) return NextResponse.json({error:"This action is disabled for Phase 1."},{status:404});
+    if (process.env.ENABLE_LEGACY_RFP !== "true" && !["inviteCatalyst","importCatalysts","addTaxonomy","updateTaxonomy","deleteTaxonomy","createAdmin","saveTemplate"].includes(action)) return NextResponse.json({error:"This action is disabled for Phase 1."},{status:404});
     if(!actions[action]) return NextResponse.json({error:"Unknown action."},{status:400});
     const result=await transaction((client)=>actions[action](client,user,data));
     return NextResponse.json({ok:true,result});

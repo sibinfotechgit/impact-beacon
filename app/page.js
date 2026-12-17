@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { sections, repeatable, contributions, stages, feedbackCategories, feeBasis, hourBands, labelOf, missingProfile, selfService, referralTypes, topicRoutes, topicFields } from "@/lib/phase-one";
+import { sections, repeatable, contributions, stages, feedbackCategories, feeBasis, hourBands, labelOf, missingProfile, masterType, isMasterMultiSelect, visibleMasterSelections, selfService, referralTypes, topicRoutes, topicFields } from "@/lib/phase-one";
 import { contributionUploads } from "@/lib/contribution-files";
+import MultiSelect from "./multi-select";
+import WorkspaceHeader from "./workspace-header";
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -14,30 +16,56 @@ async function request(path, body) {
   return data;
 }
 function Select({label,value,onChange,options}) {
-  return <label className="field"><span>{label}</span><select value={value||""} onChange={event=>onChange(event.target.value)}>
+  return <label className="field"><FieldLabel label={label}/><select value={value||""} onChange={event=>onChange(event.target.value)}>
     <option value="">Select</option>{options.map(item=><option key={item.value??item} value={item.value??item}>{item.label??item}</option>)}
   </select></label>;
+}
+function FieldLabel({label}) {
+  const match = label.match(/^(.*) \((mandatory|optional)\)$/);
+  return <span className="field-caption">{match ? <>{match[1]}<small>{match[2]==="mandatory"?"Required":"Optional"}</small></> : label}</span>;
 }
 function Fields({fields,values={},change,masters=[],help={},choices={}}) {
   return <div className="form-two">{fields.map(key=>{
     const name = labelOf(key);
-    const type = /(^| )sector(s)?$|^industry$/i.test(name) ? "sector" : /expertise|functional areas/i.test(name) ? "skill" : name==="Project category" ? "service_category" : "";
+    const type = masterType(name);
     const options = type && masters.filter(item=>item.type===type && (item.active || (values[name]||"").split(",").includes(item.id)));
     const caption = name + (key.endsWith("*") ? " (mandatory)" : " (optional)");
     if(choices[name]) return <Select key={name} label={caption} value={values[name]} onChange={v=>change(name,v)} options={choices[name]}/>;
     if (options) {
-      const multiple = !["Primary sector","Industry","Project category"].includes(name);
-      return <label key={name} className="field"><span>{caption}</span><select multiple={multiple} value={multiple?(values[name]||"").split(",").filter(Boolean):values[name]||""}
-        onChange={event=>change(name,multiple?Array.from(event.target.selectedOptions,option=>option.value).join(","):event.target.value)}>
-        {!multiple&&<option value="">Select</option>}{options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>{help[name]&&<small>{help[name]}</small>}</label>;
+      if(isMasterMultiSelect(name)) return <MultiSelect key={name} label={name} caption={<FieldLabel label={caption}/>}
+        options={options.map(item=>({value:item.id,label:item.name,disabled:!item.active}))}
+        values={(values[name]||"").split(",").filter(Boolean)} onChange={selected=>change(name,selected.join(","))} help={help[name]}/>;
+      return <label key={name} className="field"><FieldLabel label={caption}/><select value={values[name]||""} onChange={event=>change(name,event.target.value)}>
+        <option value="">Select</option>{options.map(item=><option key={item.id} value={item.id} disabled={!item.active}>{item.name}</option>)}</select>{help[name]&&<small>{help[name]}</small>}</label>;
     }
     const long = /summary|description|body|challenge|comments|topics|opportunity|examples|prompts|methodology|team structure|your experience|your role in this work|anything else/i.test(name);
-    return <label key={name} className={long?"field wide":"field"}><span>{caption}</span>{long
+    return <label key={name} className={long?"field wide":"field"}><FieldLabel label={caption}/>{long
       ? <textarea value={values[name]||""} maxLength={name==="Professional summary"?2600:12000} onChange={event=>change(name,event.target.value)}/>
       : <input type={name==="Confirmed time slot"?"datetime-local":"text"} value={name==="Confirmed time slot"?localDate(values[name]):values[name]||""} onChange={event=>change(name,name==="Confirmed time slot"&&event.target.value?new Date(event.target.value).toISOString():event.target.value)}/>} {help[name]&&<small>{help[name]}</small>}</label>;
   })}</div>;
 }
-function Action({children,...props}) { return <button type="button" className="button primary" {...props}>{children}</button>; }
+function Action({children,kind="primary",...props}) { return <button type="button" className={`button ${kind}`} {...props}>{children}</button>; }
+
+const viewDescriptions = {
+  Homepage: "Network updates and your next steps.",
+  Profile: "Manage your professional profile and submit it for review.",
+  "Availability & Fees": "Set your weekly availability, rates, and engagement preferences.",
+  "My Contributions": "Express interest, respond to opportunities, and track your contributions.",
+  Feedback: "Share feedback and read replies from Impact Beacon.",
+  "Catalyst registry": "Invite Catalysts, review profiles, and export records.",
+  Content: "Organise categories and manage updates on the Catalyst homepage.",
+  Contributions: "Share opportunities, review submissions, and update their status.",
+  "Feedback inbox": "Review Catalyst feedback, respond, and publish approved testimonials.",
+  "Master lists": "Maintain the shared options used in Catalyst profiles and forms."
+};
+
+function SectionHeading({title,children}) {
+  return <header className="section-heading"><h2>{title}</h2>{children&&<p>{children}</p>}</header>;
+}
+
+function Status({children}) {
+  return <span className="workspace-status">{children}</span>;
+}
 function Login({refresh}) {
   const [staff,setStaff] = useState(false);
   const [email,setEmail] = useState("");
@@ -67,7 +95,7 @@ function Login({refresh}) {
     <section className="login-story"><img className="portal-wordmark" src="/brand/impact-beacon-white.svg" width="176" height="65" alt="Impact Beacon"/><div><p className="eyebrow light">CATALYST NETWORK</p><h1>Stay connected. Share your expertise.</h1><p>Your private workspace for profiles, network updates and contributions.</p></div></section>
     <form className="login-card" onSubmit={submit}>
       <img className="portal-wordmark mobile-wordmark" src="/brand/impact-beacon.svg" width="150" height="56" alt="Impact Beacon"/>
-      <h2>{staff?"Password sign-in":"Sign in to the Catalyst Portal"}</h2>
+      <div className="login-heading"><h2>{staff?"Password sign-in":"Sign in to the Catalyst Portal"}</h2><p>{staff?"Enter your staff or temporary credentials.":sent?"Enter the six-digit code to continue.":"Use your registered email address to request a sign-in code."}</p></div>
       <label className="field"><span>Email address</span><input autoComplete="username" type="email" required disabled={sent} value={email} onChange={e=>setEmail(e.target.value)}/></label>
       {(sent||staff)&&<label className="field"><span>{staff?"Password":"Six-digit code"}</span><input required type={staff?"password":"text"} inputMode={staff?undefined:"numeric"} autoComplete={staff?"current-password":"one-time-code"} maxLength={staff?256:6} value={credential} onChange={e=>setCredential(e.target.value)}/></label>}
       {staff&&newPassword!==null&&<label className="field"><span>New password</span><input required minLength={12} maxLength={256} type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)}/></label>}
@@ -86,22 +114,25 @@ function Feed({data,profile,navigate}) {
   const [limit,setLimit] = useState(12);
   const pinned = data.updates.find(item=>item.pinned);
   const shown = data.updates.filter(item=>!category||item.category_id===category);
+  const suggestions = missingProfile(profile.sections||{},profile.fees||{},data.masters);
   return <>
-    <section className="welcome"><div><h2>Welcome, {data.user.name.split(" ")[0]}</h2><p>Profile status: {profile.status||"draft"}</p></div></section>
-    <section className="card"><h2>Profile suggestions</h2>{profile.review_comment&&<p>{profile.review_comment}</p>}
-      {missingProfile(profile.sections||{},profile.fees||{}).map((item,index)=><div key={index}><button className="link" onClick={()=>navigate(item.section==="Fees"?"Availability & Fees":"Profile",item.section)}>{item.text}</button></div>)}
-    </section>
-    {pinned&&<section className="card"><h2>{pinned.title}</h2><p>{pinned.summary}</p></section>}
-    <section className="card"><h2>Network updates</h2><Select label="Category" value={category} onChange={value=>{setCategory(value);setLimit(12);}} options={data.categories.map(item=>({value:item.id,label:item.label}))}/>
+    <section className="welcome workspace-welcome"><div><h2>Welcome, {data.user.name.split(" ")[0]}</h2><p>Your profile is <strong>{profile.status||"draft"}</strong>.</p></div><Action kind="secondary" onClick={()=>navigate("Profile","Intro")}>View profile</Action></section>
+    {pinned&&<section className="card announcement-card"><SectionHeading title={pinned.title}>{pinned.summary}</SectionHeading></section>}
+    <div className="workspace-columns"><section className="card"><div className="section-toolbar"><SectionHeading title="Network updates"/><Select label="Filter by category" value={category} onChange={value=>{setCategory(value);setLimit(12);}} options={data.categories.map(item=>({value:item.id,label:item.label}))}/></div>
       {shown.slice(0,limit).map(item=><details key={item.id}><summary>{item.title}</summary><p>{item.summary}</p><p>{item.body}</p>{/^https?:\/\//i.test(item.link)&&<a href={item.link}>Open resource</a>}</details>)}
       {!shown.length&&<p>No updates in this category.</p>}
       {shown.length>limit&&<Action onClick={()=>setLimit(limit+12)}>Load more</Action>}
-    </section>
-    <section className="card"><h2>Recent activity</h2>{data.engagements.slice(0,3).map(item=><p key={item.id}>{item.title} · {item.stage}</p>)}<button className="link" onClick={()=>navigate("My Contributions")}>View engagement tracker</button></section>
+    </section><div className="workspace-stack">
+      <section className="card"><SectionHeading title="Profile suggestions"/>{profile.review_comment&&<p>{profile.review_comment}</p>}
+        {suggestions.length ? suggestions.slice(0,5).map((item,index)=><div key={index}><button className="link" onClick={()=>navigate(item.section==="Fees"?"Availability & Fees":"Profile",item.section)}>{item.text}</button></div>) : <p className="empty-copy">Your required profile details are complete.</p>}
+        {suggestions.length>5&&<Action kind="secondary" onClick={()=>navigate("Profile","Review and submit")}>Review remaining fields</Action>}
+      </section>
+      <section className="card"><SectionHeading title="Recent activity"/>{data.engagements.slice(0,3).map(item=><div className="list-row" key={item.id}><strong>{item.title}</strong><Status>{item.stage}</Status></div>)}{!data.engagements.length&&<p className="empty-copy">No activity yet.</p>}<button className="link" onClick={()=>navigate("My Contributions")}>View engagement tracker</button></section>
+    </div></div>
   </>;
 }
 
-function Profile({data,profile,section,setSection,act}) {
+function Profile({data,profile,section,setSection,act,navigate}) {
   const stored = profile.sections||{};
   const [draft,setDraft] = useState(stored);
   const [dirty,setDirty] = useState(false);
@@ -109,7 +140,7 @@ function Profile({data,profile,section,setSection,act}) {
   const writes = useRef(Promise.resolve());
   const [saveState,setSaveState] = useState("");
   const [consent,setConsent] = useState({});
-  const pending = missingProfile(draft,profile.fees||{}).filter(item=>item.section!=="Fees");
+  const pending = missingProfile(draft,profile.fees||{},data.masters);
   const names = [...Object.keys(sections),"Review and submit"];
   async function save() {
     if (!dirty || !sections[section]) return true;
@@ -132,31 +163,32 @@ function Profile({data,profile,section,setSection,act}) {
   const list = repeatable.includes(section);
   const help=Object.fromEntries(data.guidance.filter(item=>item.key.startsWith("field:")).map(item=>[item.key.slice(6),item.body]));
   const entries = list ? draft[section]||[] : [];
-  return <section className="card">
-    <h2>{data.user.name}</h2><p>{data.user.email} · {profile.status||"draft"}</p>
-    <Select label="Profile section" value={section} onChange={go} options={names.map(name=>({value:name,label:pending.some(item=>item.section===name)?`${name} · Pending`:name}))}/>
+  return <div className="profile-layout">
+    <aside className="card profile-index"><SectionHeading title="Profile sections"/>
+      {names.map(name=><button type="button" key={name} aria-current={section===name?"step":undefined} onClick={()=>go(name)}>{name}{pending.some(item=>item.section===name)&&<small>Pending</small>}</button>)}
+    </aside>
+    <section className="card profile-editor">
+    <div className="section-toolbar"><SectionHeading title={section}>{data.user.name} · {data.user.email}</SectionHeading><Status>{profile.status||"draft"}</Status></div>
     {section==="Review and submit" ? <>
-      {missingProfile(draft,profile.fees||{}).map((item,index)=><p key={index}><button className="link" onClick={()=>item.section!=="Fees"&&go(item.section)}>{item.text}</button></p>)}
-      <ProfilePreview profile={draft} masters={data.masters}/>
+      {pending.map((item,index)=><p key={index}><button className="link" onClick={()=>item.section==="Fees"?navigate("Availability & Fees"):go(item.section)}>{item.text}</button></p>)}
+      <ProfilePreview profile={draft} masters={data.masters} hideInactive/>
       {[["accurate","My information is accurate and I will keep it up to date"],["storage","Impact Beacon may store my profile and contact me about Catalyst activities"],["alerts","Send me news and opportunity alerts"]].map(([key,label])=><label key={key} className="switch-row"><input type="checkbox" checked={Boolean(consent[key])} onChange={e=>setConsent({...consent,[key]:e.target.checked})}/>{label}</label>)}
-      <Action disabled={!consent.accurate||!consent.storage||missingProfile(draft,profile.fees||{}).length>0} onClick={()=>act("submit",consent)}>Submit profile</Action>
+      <Action disabled={!consent.accurate||!consent.storage||pending.length>0} onClick={()=>act("submit",consent)}>Submit profile</Action>
     </> : <>
-      <h3>{section}</h3>
       {stored.prefill&&<p>Pre-filled profile. Check and edit each field before submitting.</p>}
       {list ? <>{entries.map((entry,index)=><fieldset key={index}><legend>Entry {index+1}</legend>
         <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} change={(name,value)=>change(entries.map((row,i)=>i===index?{...row,[name]:value}:row))}/>
         <button className="link" onClick={()=>change(entries.filter((_,i)=>i!==index))}>Remove entry</button>
       </fieldset>)}<Action onClick={()=>change([...entries,{}])}>Add entry</Action></> :
         <Fields fields={sections[section]||[]} values={draft[section]} masters={data.masters} help={help} change={(name,value)=>change({...draft[section],[name]:value})}/>}
-      <p role="status">{saveState}</p>
-      <div className="row-actions"><Action disabled={names.indexOf(section)<1} onClick={()=>go(names[names.indexOf(section)-1])}>Previous</Action><Action onClick={()=>go(names[names.indexOf(section)+1])}>Save and continue</Action></div>
+      <div className="section-toolbar editor-footer"><span role="status">{saveState}</span><div className="row-actions"><Action kind="secondary" disabled={names.indexOf(section)<1} onClick={()=>go(names[names.indexOf(section)-1])}>Previous</Action><Action onClick={()=>go(names[names.indexOf(section)+1])}>Save and continue</Action></div></div>
     </>}
-  </section>;
+  </section></div>;
 }
 
-function ProfilePreview({profile,masters}) {
+function ProfilePreview({profile,masters,hideInactive}) {
   const display = value=>String(value||"").split(",").map(part=>masters.find(item=>item.id===part)?.name||part).join(", ");
-  return Object.keys(sections).map(name=><details key={name}><summary>{name}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}</dl>)}</details>);
+  return Object.keys(sections).map(name=><details key={name}><summary>{name}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}</dl>)}</details>);
 }
 
 function Fees({profile,act}) {
@@ -168,15 +200,15 @@ function Fees({profile,act}) {
     const timer=setTimeout(()=>act("fees",value),850);
     return ()=>clearTimeout(timer);
   },[value,modified]);
-  return <section className="card" onChange={()=>setModified(true)}><div className="form-two">
+  return <section className="card" onChange={()=>setModified(true)}><SectionHeading title="Availability and rates">Set the time you can offer and how you prefer to be paid.</SectionHeading><div className="form-two">
     <Select label="Weekly hours available (mandatory)" value={value.hours} onChange={v=>change("hours",v)} options={hourBands}/>
     <Select label="Currency (mandatory)" value={value.currency} onChange={v=>change("currency",v)} options={["USD","GBP","EUR","CAD","AED","INR","Other"]}/>
-    <fieldset><legend>Preferred fee bases (mandatory)</legend>{feeBasis.map(basis=><label className="switch-row" key={basis}><input type="checkbox" checked={value.basis.includes(basis)} onChange={event=>change("basis",event.target.checked?[...value.basis,basis]:value.basis.filter(item=>item!==basis))}/>{basis}</label>)}</fieldset>
     <Select label="Flexibility for smaller nonprofits (mandatory)" value={value.flexibility} onChange={v=>change("flexibility",v)} options={["Yes, open to a reduced rate","Depends on the project","No"]}/>
-    {["Hourly","Daily"].filter(basis=>value.basis.includes(basis)).flatMap(basis=>["minimum","maximum"].map((part,index)=><label className="field" key={basis+part}><span>{basis} {part}</span><input type="number" min="0" value={value[basis]?.[index]||""} onChange={event=>{const next=[...(value[basis]||["",""])];next[index]=event.target.value;change(basis,next);}}/></label>))}
     <Select label="Interested in pro bono work" value={value.proBono} onChange={v=>change("proBono",v)} options={["Yes","No"]}/>
-    <label className="field"><span>Notes</span><textarea maxLength={600} value={value.notes||""} onChange={event=>change("notes",event.target.value)}/></label>
-  </div><Action onClick={()=>act("fees",value)}>Save availability and fees</Action></section>;
+    <fieldset className="wide"><legend>Preferred fee bases</legend><div className="choice-grid">{feeBasis.map(basis=><label className="switch-row" key={basis}><input type="checkbox" checked={value.basis.includes(basis)} onChange={event=>change("basis",event.target.checked?[...value.basis,basis]:value.basis.filter(item=>item!==basis))}/>{basis}</label>)}</div></fieldset>
+    {["Hourly","Daily"].filter(basis=>value.basis.includes(basis)).flatMap(basis=>["minimum","maximum"].map((part,index)=><label className="field" key={basis+part}><span>{basis} {part}</span><input type="number" min="0" value={value[basis]?.[index]||""} onChange={event=>{const next=[...(value[basis]||["",""])];next[index]=event.target.value;change(basis,next);}}/></label>))}
+    <label className="field wide"><span>Notes</span><textarea maxLength={600} value={value.notes||""} onChange={event=>change("notes",event.target.value)}/></label>
+  </div><div className="editor-footer"><Action onClick={()=>act("fees",value)}>Save availability and fees</Action></div></section>;
 }
 
 function Upload({purpose,label,required=false}) {
@@ -200,8 +232,7 @@ function Guidance({data,name}) {
   return <div><p>{guidance.body}</p>{guidance.video&&<a href={guidance.video} target="_blank" rel="noopener noreferrer">Watch the instructions</a>}</div>;
 }
 
-function Contribution({data,act,upload}) {
-  const [kind,setKind] = useState(Object.keys(contributions)[0]);
+function Contribution({data,act,upload,kind,setKind}) {
   const [draft,setDraft] = useState({});
   const [submission,setSubmission] = useState({});
   const [submitted,setSubmitted] = useState(false);
@@ -210,14 +241,19 @@ function Contribution({data,act,upload}) {
   const entries = data.engagements.filter(item=>item.kind===kind);
   const current=["shared","confirmed","documents released","changes requested","draft ready"];
   return <>
-    <section className="card"><Guidance data={data} name="overview"/><Select label="Contribution type" value={kind} onChange={value=>{if(value){setKind(value);setSubmission({});setSubmitted(false);}}} options={Object.keys(contributions)}/>
+    <section className="card contribution-nav"><Guidance data={data} name="overview"/><nav aria-label="Contribution types">{Object.keys(contributions).map(value=><button type="button" key={value} aria-current={kind===value?"true":undefined} onClick={()=>{if(value!==kind){setKind(value);setSubmission({});setSubmitted(false);}}}>{value}</button>)}</nav></section>
+    <section className="card">
       <Guidance data={data} name={kind}/>
-      <h2>Expression of Interest</h2><p>{interest?.active?"Active":interest?"Withdrawn":"No standing interest saved"}</p>
-      {kind==="Grow the Circle"&&<fieldset><legend>Introductions you can make</legend>{referralTypes.map(type=><label key={type} className="switch-row"><input type="checkbox" checked={(value["Introductions you can make"]||"").split("|").includes(type)} onChange={event=>{const chosen=new Set((value["Introductions you can make"]||"").split("|").filter(Boolean));if(event.target.checked)chosen.add(type);else chosen.delete(type);setDraft({...draft,[kind]:{...value,"Introductions you can make":[...chosen].join("|")}});}}/>{type}</label>)}</fieldset>}
+      <div className="section-toolbar"><SectionHeading title="Expression of Interest"/><Status>{interest?.active?"Active":interest?"Withdrawn":"Not submitted"}</Status></div>
+      {kind==="Grow the Circle"&&<MultiSelect label="Introductions you can make"
+        options={referralTypes.map(type=>({value:type,label:type}))}
+        values={(value["Introductions you can make"]||"").split("|").filter(Boolean)}
+        onChange={selected=>setDraft({...draft,[kind]:{...value,"Introductions you can make":selected.join("|")}})}/>}
       <Fields fields={contributions[kind].interest.filter(item=>item!=="Introductions you can make*")} values={value} masters={data.masters} change={(name,input)=>setDraft({...draft,[kind]:{...value,[name]:input}})}/>
-      <div className="row-actions"><Action onClick={()=>act("interest",{kind,fields:value})}>Save interest</Action>{interest?.active&&<Action onClick={()=>act("withdraw",{kind})}>Withdraw interest</Action>}</div>
+      <div className="row-actions editor-footer"><Action onClick={()=>act("interest",{kind,fields:value})}>Save interest</Action>{interest?.active&&<Action kind="secondary" onClick={()=>act("withdraw",{kind})}>Withdraw interest</Action>}</div>
     </section>
-    <section className="card"><h2>Current opportunities</h2>
+    <section className="card"><SectionHeading title="Current opportunities"/>
+      {!entries.some(item=>current.includes(item.stage))&&!(selfService.includes(kind)&&interest?.active)&&<p className="empty-copy">{interest?.active?"No open opportunities for this contribution type.":"Save an Expression of Interest to get started."}</p>}
       {selfService.includes(kind)&&interest?.active&&(submitted?<Action onClick={()=>setSubmitted(false)}>{kind==="Case studies"?"Submit another case study":"Submit another referral"}</Action>:
         <form onSubmit={async event=>{event.preventDefault();if(await upload("selfSubmit",{kind,fields:submission},event.currentTarget)){setSubmission({});setSubmitted(true);}}}>
           <Fields fields={contributions[kind].response} values={submission} change={(key,val)=>setSubmission({...submission,[key]:val})} masters={data.masters} choices={kind==="Grow the Circle"?{"Referral type":(interest.fields["Introductions you can make"]||"").split("|").filter(Boolean)}:{}}/>
@@ -226,8 +262,8 @@ function Contribution({data,act,upload}) {
           <button className="button primary">Submit contribution</button>
         </form>)}
       {entries.filter(item=>current.includes(item.stage)).map(item=><Opportunity key={item.id+item.stage} item={item} data={data} act={act} upload={upload}/>)}
-      <h2>Past contributions</h2>{entries.filter(item=>!current.includes(item.stage)).map(item=><details key={item.id}><summary>{item.title} · {item.stage}</summary><p>{item.comment}</p><FileLinks data={data} id={item.id}/>{kind==="Proposals"&&item.stage==="inputs submitted"&&<Action onClick={()=>act("withdrawProposal",{id:item.id})}>Withdraw</Action>}</details>)}
     </section>
+    <section className="card"><SectionHeading title="Past contributions"/>{entries.filter(item=>!current.includes(item.stage)).map(item=><details key={item.id}><summary>{item.title} · {item.stage}</summary><p>{item.comment}</p><FileLinks data={data} id={item.id}/>{kind==="Proposals"&&item.stage==="inputs submitted"&&<Action kind="secondary" onClick={()=>act("withdrawProposal",{id:item.id})}>Withdraw</Action>}</details>)}{!entries.some(item=>!current.includes(item.stage))&&<p className="empty-copy">Nothing to show yet.</p>}</section>
     <section className="card"><h2>Engagement tracker</h2>{data.interests.map(item=><p key={item.kind}>{item.kind} · interest {item.active?"active":"withdrawn"}</p>)}{data.engagements.map(item=><p key={item.id}>{item.title} · {item.stage}{item.comment&&` · ${item.comment}`}</p>)}</section>
   </>;
 }
@@ -266,15 +302,14 @@ function Opportunity({item,data,act,upload}) {
 function Feedback({data,act}) {
   const [form,setForm] = useState({});
   const change = (key,value)=>setForm({...form,[key]:value});
-  return <section className="card">
+  return <div className="workspace-columns feedback-layout"><section className="card"><SectionHeading title="Send feedback"/>
     <Select label="Category" value={form.category} options={feedbackCategories} onChange={v=>change("category",v)}/>
     <label className="field"><span>Comments</span><textarea maxLength={1500} value={form.comments||""} onChange={event=>change("comments",event.target.value)}/></label>
     <Select label="Rating (optional)" value={form.rating} options={["1","2","3","4","5"]} onChange={v=>change("rating",v)}/>
     <Select label="May we contact you?" value={form.contact} options={["Yes","No"]} onChange={v=>change("contact",v)}/>
     {form.category==="Testimonial"&&<Select label="Permission to publish" value={form.permission} options={["Name, role and photo","Name only","Do not publish"]} onChange={v=>change("permission",v)}/>}
     <Action onClick={async()=>{if(await act("feedback",form))setForm({});}}>Send feedback</Action>
-    {data.feedback.map(item=><div className="list-row" key={item.id}><div><strong>{item.category}</strong><p>{item.fields.comments}</p>{item.reply&&<p>Impact Beacon: {item.reply}</p>}</div></div>)}
-  </section>;
+  </section><section className="card"><SectionHeading title="Feedback history"/>{data.feedback.map(item=><div className="list-row" key={item.id}><div><strong>{item.category}</strong><p>{item.fields.comments}</p>{item.reply&&<p>Impact Beacon: {item.reply}</p>}</div></div>)}{!data.feedback.length&&<p className="empty-copy">You haven’t sent feedback yet.</p>}</section></div>;
 }
 
 function Admin({view,data,act,refresh,upload}) {
@@ -284,6 +319,9 @@ function Admin({view,data,act,refresh,upload}) {
   const [selected,setSelected] = useState("");
   const [detail,setDetail] = useState({});
   const [notice,setNotice] = useState("");
+  const [editingMaster,setEditingMaster]=useState(null);
+  const [deletingMaster,setDeletingMaster]=useState(null);
+  const [masterBusy,setMasterBusy]=useState(false);
   const [guidanceKey,setGuidanceKey]=useState("overview");
   const [guidanceDraft,setGuidanceDraft]=useState(null);
   const guidance=guidanceDraft||data.guidance.find(item=>item.key===guidanceKey)||{};
@@ -294,24 +332,30 @@ function Admin({view,data,act,refresh,upload}) {
       const result=await request("/api/action",{action,data:payload});
       setNotice(result.result?.inviteLink?`Invitation created: ${location.origin}${result.result.inviteLink}`:"Saved.");
       await refresh();
-    } catch(error) {setNotice(error.message);}
+      return true;
+    } catch(error) {setNotice(error.message);return false;}
   }
-  if (view==="Content") return <>
-    <section className="card"><h2>Homepage categories</h2><label className="field"><span>Category name</span><input value={category.label||""} onChange={e=>setCategory({...category,label:e.target.value})}/></label>
+  async function saveMaster(action,payload) {
+    setMasterBusy(true);
+    try {return await legacy(action,payload);}
+    finally {setMasterBusy(false);}
+  }
+  if (view==="Content") return <div className="workspace-columns content-layout">
+    <section className="card"><SectionHeading title="Homepage categories"/><div className="form-two"><label className="field"><span>Category name</span><input value={category.label||""} onChange={e=>setCategory({...category,label:e.target.value})}/></label>
       <label className="field"><span>Display order</span><input type="number" value={category.position||0} onChange={e=>setCategory({...category,position:e.target.value})}/></label>
-      <label className="switch-row"><input type="checkbox" checked={category.visible!==false} onChange={e=>setCategory({...category,visible:e.target.checked})}/>Visible</label>
+      </div><label className="switch-row"><input type="checkbox" checked={category.visible!==false} onChange={e=>setCategory({...category,visible:e.target.checked})}/>Visible</label>
       <Action onClick={async()=>{if(await act("category",category))setCategory({});}}>Save category</Action>
-      {data.categories.map(item=><button className="link" key={item.id} onClick={()=>setCategory(item)}>{item.label}</button>)}
+      <div className="category-list">{data.categories.map(item=><button type="button" key={item.id} aria-pressed={category.id===item.id} onClick={()=>setCategory(item)}>{item.label}</button>)}</div>
     </section>
     <section className="card"><h2>{form.id?"Edit update":"Create update"}</h2>
       <Select label="Category" value={form.category_id} options={data.categories.map(item=>({value:item.id,label:item.label}))} onChange={v=>change("category_id",v)}/>
       <Fields fields={["Title*","Summary*","Body","Link"]} values={{Title:form.title,Summary:form.summary,Body:form.body,Link:form.link}} change={(key,v)=>change(key.toLowerCase(),v)}/>
-      {["publish_at","expires_at"].map(key=><label className="field" key={key}><span>{key==="publish_at"?"Publish at":"Expire at"}</span><input type="datetime-local" value={localDate(form[key])} onChange={e=>change(key,e.target.value?new Date(e.target.value).toISOString():"")}/></label>)}
+      <div className="form-two schedule-fields">{["publish_at","expires_at"].map(key=><label className="field" key={key}><span>{key==="publish_at"?"Publish at":"Expire at"}</span><input type="datetime-local" value={localDate(form[key])} onChange={e=>change(key,e.target.value?new Date(e.target.value).toISOString():"")}/></label>)}</div>
       {["published","pinned"].map(key=><label className="switch-row" key={key}><input type="checkbox" checked={Boolean(form[key])} onChange={e=>change(key,e.target.checked)}/>{key==="published"?"Publish":"Pin as announcement"}</label>)}
       <Action onClick={async()=>{if(await act("update",form))setForm({});}}>Save update</Action>
       {data.updates.map(item=><div className="list-row" key={item.id}><strong>{item.title}</strong><button className="link" onClick={()=>setForm(item)}>Edit</button></div>)}
     </section>
-  </>;
+  </div>;
   if (view==="Contributions") return <>
     <section className="card"><h2>Contribution instructions</h2>
       <Select label="Instructions for" value={guidanceKey} options={["overview",...Object.keys(contributions),...Array.from(new Set(Object.values(sections).flat().map(labelOf))).map(label=>({value:"field:"+label,label:"Profile field · "+label}))]} onChange={value=>{if(value){setGuidanceKey(value);setGuidanceDraft(null);}}}/>
@@ -320,15 +364,15 @@ function Admin({view,data,act,refresh,upload}) {
       <Action onClick={async()=>{if(await act("guidance",{...guidance,key:guidanceKey}))setGuidanceDraft(null);}}>Save instructions</Action>
     </section>
     <section className="card"><h2>Share a current opportunity</h2>
-      <form onSubmit={async event=>{event.preventDefault();if(await upload("share",form,event.currentTarget)){event.currentTarget?.reset();setForm({});}}}>
+      <form onSubmit={async event=>{event.preventDefault();const element=event.currentTarget;if(await upload("share",form,element)){element.reset();setForm({});}}}>
       <Select label="Contribution type" value={form.kind} options={Object.keys(contributions).filter(kind=>!selfService.includes(kind))} onChange={v=>setForm({kind:v,ids:[]})}/>
       {form.kind==="Thought leadership"&&<Select label="Format" value={form.format} options={["Article / Blog","Webinar","Podcast","Video","Other"]} onChange={v=>setForm({...form,format:v,topics:v==="Article / Blog"?[{}, {}, {}]:[]})}/>}
       {form.format==="Article / Blog"?<>
         {form.topics.map((topic,index)=><fieldset key={index}><legend>Topic {index+1}</legend><Fields fields={["Title*","Prompts (one per line)*"]} values={{Title:topic.title,"Prompts (one per line)":topic.brief}} change={(name,v)=>change("topics",form.topics.map((item,i)=>i===index?{...item,[name==="Title"?"title":"brief"]:v}:item))}/></fieldset>)}
         {form.topics.length===3&&<Action onClick={()=>change("topics",[...form.topics,{}])}>Add fourth topic</Action>}
       </>:<Fields fields={["Title*","Opportunity brief*"]} values={{Title:form.title,"Opportunity brief":form.brief}} change={(name,v)=>change(name==="Title"?"title":"brief",v)}/>}
-      <label className="field"><span>Confirm before</span><input type="datetime-local" required value={localDate(form.expiresAt)} onChange={event=>change("expiresAt",event.target.value?new Date(event.target.value).toISOString():"")}/></label>
-      <label className="field"><span>Reminder hours before expiry</span><input type="number" min="1" max="720" value={form.reminderHours??48} onChange={event=>change("reminderHours",event.target.value)}/></label>
+      <div className="form-two schedule-fields"><label className="field"><span>Confirm before</span><input type="datetime-local" required value={localDate(form.expiresAt)} onChange={event=>change("expiresAt",event.target.value?new Date(event.target.value).toISOString():"")}/></label>
+      <label className="field"><span>Reminder hours before expiry</span><input type="number" min="1" max="720" value={form.reminderHours??48} onChange={event=>change("reminderHours",event.target.value)}/></label></div>
       {(form.kind==="Client calls"||form.format==="Article / Blog")&&<label className="field"><span>Scheduling URL</span><input required type="url" value={form.schedulingLink||""} onChange={event=>change("schedulingLink",event.target.value)}/></label>}
       {form.kind==="Proposals"&&<><Upload purpose="documents" label="Draft proposal and opportunity documents" required/><h3>Tailor the Your Inputs form</h3><Fields fields={contributions.Proposals.response.map(labelOf)} values={form.prompts} change={(key,value)=>change("prompts",{...form.prompts,[key]:value})}/></>}
       {data.interests.filter(item=>item.active&&item.kind===form.kind).map(item=><label className="switch-row" key={item.user_id}><input type="checkbox" checked={(form.ids||[]).includes(item.user_id)} onChange={event=>change("ids",event.target.checked?[...(form.ids||[]),item.user_id]:(form.ids||[]).filter(id=>id!==item.user_id))}/><span>{catalystName(item.user_id)}<small>{Object.values(item.fields).filter(Boolean).join(" · ")}</small></span></label>)}
@@ -347,16 +391,35 @@ function Admin({view,data,act,refresh,upload}) {
       <Action onClick={()=>act("stage",{id:item.id,...detail[item.id]})}>Update stage</Action>
     </details>)}</section>
   </>;
-  if (view==="Feedback inbox") return <section className="card">{data.feedback.map(item=><details key={item.id}><summary>{item.category} · {catalystName(item.user_id)}</summary><p>{item.fields.comments}</p><p>{item.fields.permission}</p>
+  if (view==="Feedback inbox") return <section className="card"><SectionHeading title="Inbox"/>{!data.feedback.length&&<p className="empty-copy">There’s no feedback to review yet.</p>}{data.feedback.map(item=><details key={item.id}><summary>{item.category} · {catalystName(item.user_id)}</summary><p>{item.fields.comments}</p><p>{item.fields.permission}</p>
     <label className="field"><span>Reply</span><textarea value={detail[item.id]??item.reply} onChange={event=>setDetail({...detail,[item.id]:event.target.value})}/></label><Action onClick={()=>act("reply",{id:item.id,reply:detail[item.id]??item.reply})}>Save reply</Action>
     {item.category==="Testimonial"&&!item.fields.published&&["Name only","Name, role and photo"].includes(item.fields.permission)&&<Action onClick={()=>act("publishTestimonial",{id:item.id})}>Publish testimonial</Action>}
   </details>)}</section>;
   if (view==="Master lists") return <section className="card">
     <Select label="List" value={form.type} options={[{value:"skill",label:"Functional expertise"},{value:"sector",label:"Sectors"},{value:"service_category",label:"Project categories"}]} onChange={v=>change("type",v)}/>
     <label className="field"><span>New value</span><input value={form.name||""} onChange={event=>change("name",event.target.value)}/></label>
-    <Action onClick={()=>legacy("addTaxonomy",form)}>Add master value</Action>
+    <Action disabled={masterBusy||!form.type||!form.name?.trim()} onClick={async()=>{if(await saveMaster("addTaxonomy",form))change("name","");}}>Add master value</Action>
     {notice&&<p role="status">{notice}</p>}
-    {data.masters.map(item=><div className="list-row" key={item.id}><span>{item.name} · {item.type}</span><button className="link" onClick={()=>legacy("updateTaxonomy",{...item,active:!item.active})}>{item.active?"Hide":"Activate"}</button></div>)}
+    {data.masters.map(item=><div className="master-record" key={item.id}>
+      <div className="list-row">
+        <div><strong>{item.name}</strong><small>{item.type.replaceAll("_"," ")} · {item.active?"Active":"Hidden"}</small></div>
+        <div className="row-actions">
+          <Action kind="secondary" disabled={masterBusy} onClick={()=>{setDeletingMaster(null);setEditingMaster(item);setNotice("");}}>Edit</Action>
+          <Action kind="secondary" disabled={masterBusy} onClick={()=>saveMaster("updateTaxonomy",{...item,active:!item.active})}>{item.active?"Hide":"Show"}</Action>
+          <Action kind="secondary" disabled={masterBusy} onClick={()=>{setEditingMaster(null);setDeletingMaster(item.id);setNotice("");}}>Delete</Action>
+        </div>
+      </div>
+      {editingMaster?.id===item.id&&<form className="master-edit" onSubmit={async event=>{
+        event.preventDefault();
+        if(await saveMaster("updateTaxonomy",editingMaster))setEditingMaster(null);
+      }}>
+        <label className="field"><span>Edit name</span><input required maxLength={120} autoFocus value={editingMaster.name} onChange={event=>setEditingMaster({...editingMaster,name:event.target.value})}/></label>
+        <div className="row-actions"><button className="button primary" disabled={masterBusy}>Save changes</button><Action kind="secondary" onClick={()=>setEditingMaster(null)}>Cancel</Action></div>
+      </form>}
+      {deletingMaster===item.id&&<div className="master-edit"><p>Delete “{item.name}”? Values in use can be hidden instead.</p>
+        <div className="row-actions"><Action disabled={masterBusy} onClick={async()=>{if(await saveMaster("deleteTaxonomy",{id:item.id}))setDeletingMaster(null);}}>Confirm delete</Action><Action kind="secondary" onClick={()=>setDeletingMaster(null)}>Cancel</Action></div>
+      </div>}
+    </div>)}
   </section>;
   const people=data.profiles.filter(item=>[item.name,item.email,item.linkedin_url,JSON.stringify(item.sections),...data.masters.filter(master=>JSON.stringify(item.sections)?.includes(master.id)).map(master=>master.name)].join(" ").toLowerCase().includes(search.toLowerCase()));
   return <>
@@ -365,9 +428,10 @@ function Admin({view,data,act,refresh,upload}) {
       <label className="field"><span>Bulk import CSV (name,email)</span><textarea value={form.csv||""} onChange={event=>change("csv",event.target.value)}/></label><Action onClick={()=>legacy("importCatalysts",{csv:form.csv})}>Import</Action>
       {notice&&<p role="status">{notice}</p>}
     </section>
-    <section className="card"><h2>Catalyst registry</h2><label className="field"><span>Search profiles</span><input value={search} onChange={event=>setSearch(event.target.value)}/></label>
-      <a className="button secondary" href={`/api/phase-one/export?type=csv&ids=${people.map(item=>item.id).join(",")}`}>Export results as CSV</a>
-      {people.map(item=><details key={item.id}><summary>{item.name} · {item.status||item.account_status} · IB-C-{String(item.catalyst_number||"").padStart(4,"0")}</summary>
+    <section className="card"><div className="section-toolbar registry-toolbar"><label className="field"><span>Search profiles</span><input type="search" placeholder="Name, email or expertise" value={search} onChange={event=>setSearch(event.target.value)}/></label>
+      <a className="button secondary" href={`/api/phase-one/export?type=csv&ids=${people.map(item=>item.id).join(",")}`}>Export results as CSV</a></div>
+      {!people.length&&<p className="empty-copy">No Catalyst profiles match your search.</p>}
+      {people.map(item=><details key={item.id}><summary>{item.name} <Status>{item.status||item.account_status}</Status> <small>IB-C-{String(item.catalyst_number||"").padStart(4,"0")}</small></summary>
         <p>{item.email}</p><ProfilePreview profile={item.sections||{}} masters={data.masters}/>
         {item.fees&&<p>Weekly hours: {item.fees.hours||"—"} · {item.fees.currency} · {(item.fees.basis||[]).join(", ")}</p>}
         <div className="row-actions"><a className="button secondary" href={`/api/phase-one/export?type=pdf&ids=${item.id}`}>PDF</a><a className="button secondary" href={`/api/phase-one/export?type=docx&ids=${item.id}`}>Word</a><Action onClick={()=>act("revoke",{id:item.id})}>End sessions</Action></div>
@@ -390,13 +454,48 @@ function localDate(date) {
   return new Date(value.getTime()-value.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
 
+const initialNavigation={view:"",section:"Intro",kind:Object.keys(contributions)[0]};
+const navigationKey=user=>`impact-beacon:navigation:${user.role}:${user.id}`;
+function readNavigation(user) {
+  if(!user)return initialNavigation;
+  try {
+    const stored=JSON.parse(localStorage.getItem(navigationKey(user))||"{}")||{};
+    return {
+      view:typeof stored.view==="string"?stored.view:"",
+      section:Object.hasOwn(sections,stored.section)||stored.section==="Review and submit"?stored.section:"Intro",
+      kind:Object.hasOwn(contributions,stored.kind)?stored.kind:initialNavigation.kind
+    };
+  } catch {return initialNavigation;}
+}
+
 export default function Home() {
   const [data,setData] = useState();
-  const [view,setView] = useState("");
-  const [section,setSection] = useState("Intro");
+  const [navigation,setNavigation]=useState(initialNavigation);
+  const previousAccount=useRef(null);
   const [notice,setNotice] = useState("");
+  const [signingOut,setSigningOut]=useState(false);
+  async function signOut() {
+    setSigningOut(true);
+    try {
+      await request("/api/auth/logout",{});
+      setNotice("");
+      await refresh();
+    } catch(error) {
+      setNotice(error.message);
+    } finally {
+      setSigningOut(false);
+    }
+  }
   async function refresh() {
-    try {setData(await request("/api/phase-one"));}
+    try {
+      const next=await request("/api/phase-one");
+      const key=next.user?navigationKey(next.user):null;
+      if(key!==previousAccount.current) {
+        previousAccount.current=key;
+        setNavigation(readNavigation(next.user));
+      }
+      setData(next);
+    }
     catch(error) {setNotice(error.message);setData(undefined);}
   }
   useEffect(()=>{refresh();},[]);
@@ -412,17 +511,26 @@ export default function Home() {
   if (!data.user) return <Login refresh={refresh}/>;
   const admin=data.user.role!=="catalyst";
   const views=admin?["Catalyst registry","Content","Contributions","Feedback inbox",...(data.user.role==="super_admin"?["Master lists"]:[])]:["Homepage","Profile","Availability & Fees","My Contributions","Feedback"];
+  const {view,section,kind}=navigation;
   const active=views.includes(view)?view:views[0];
   const profile=data.profiles[0]||{};
-  function navigate(next,target){setView(next);if(target)setSection(target);}
-  return <div className="portal phase-one"><aside className="sidebar"><div className="side-brand portal-brand"><img className="portal-wordmark" src="/brand/impact-beacon-white.svg" width="150" height="56" alt="Impact Beacon"/><small>{admin?"Admin portal":"Catalyst portal"}</small></div>
-    <nav aria-label="Portal pages">{views.map(item=><button key={item} className={active===item?"active":""} onClick={()=>navigate(item)}>{item}</button>)}</nav>
-  </aside><main className="workspace"><header className="workspace-header"><h1>{active}</h1><button className="button ghost" onClick={async()=>{await request("/api/auth/logout",{});setView("");setNotice("");await refresh();}}>Sign out</button></header>
-    {notice&&<p role="status">{notice}</p>}
+  function remember(changes) {
+    const next={...navigation,...changes};
+    setNavigation(next);
+    try {localStorage.setItem(navigationKey(data.user),JSON.stringify(next));} catch {}
+  }
+  function navigate(next,target){remember({view:next,...(target&&target!=="Fees"?{section:target}:{})});}
+  const roleNames={super_admin:"Super Admin",admin:"Admin",catalyst:"Catalyst"};
+  const initials=data.user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase();
+  return <div className="portal phase-one"><aside className="sidebar"><div className="side-brand portal-brand"><img className="portal-wordmark" src="/brand/impact-beacon-white.svg" width="150" height="56" alt="Impact Beacon"/><small>{admin?"Staff workspace":"Catalyst workspace"}</small></div>
+    <nav aria-label="Portal pages">{views.map(item=><button key={item} className={active===item?"active":""} aria-current={active===item?"page":undefined} onClick={()=>navigate(item)}>{item}</button>)}</nav>
+    <div className="workspace-user"><span className="workspace-avatar" aria-hidden="true">{initials}</span><div><strong>{data.user.name}</strong><small>{roleNames[data.user.role]}</small></div></div>
+  </aside><main className="workspace"><WorkspaceHeader title={active} description={viewDescriptions[active]} onSignOut={signOut} signingOut={signingOut}/>
+    {notice&&<div className={notice==="Saved."?"workspace-notice success":"workspace-notice"} role="status">{notice}<button type="button" aria-label="Dismiss message" onClick={()=>setNotice("")}>×</button></div>}
     {admin?<Admin key={active} view={active} data={data} act={act} refresh={refresh} upload={upload}/>:
       active==="Homepage"?<Feed data={data} profile={profile} navigate={navigate}/>:
-      active==="Profile"?<Profile profile={profile} data={data} section={section} setSection={setSection} act={act}/>:
+      active==="Profile"?<Profile profile={profile} data={data} section={section} setSection={value=>remember({section:value})} act={act} navigate={navigate}/>:
       active==="Availability & Fees"?<Fees profile={profile} act={act}/>:
-      active==="My Contributions"?<Contribution data={data} act={act} upload={upload}/>:<Feedback data={data} act={act}/>}
+      active==="My Contributions"?<Contribution data={data} act={act} upload={upload} kind={kind} setKind={value=>remember({kind:value})}/>:<Feedback data={data} act={act}/>}
   </main></div>;
 }
