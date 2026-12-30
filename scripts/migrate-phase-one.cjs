@@ -11,6 +11,7 @@ async function main() {
   try {
     await client.query("BEGIN");
     await client.query(fs.readFileSync(require.resolve("./phase-one.sql"), "utf8"));
+    await client.query(fs.readFileSync(require.resolve("./phase-one-masters.sql"), "utf8"));
     await client.query("COMMIT");
     console.log("Phase 1 migration applied.");
   } catch (error) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { sections, repeatable, contributions, stages, feedbackCategories, feeBasis, hourBands, labelOf, missingProfile, masterType, isMasterMultiSelect, visibleMasterSelections, selfService, referralTypes, topicRoutes, topicFields } from "@/lib/phase-one";
+import { sections, repeatable, contributions, stages, feedbackCategories, feeBasis, currencies, sectionTitle, hourBands, labelOf, missingProfile, masterType, isMasterMultiSelect, visibleMasterSelections, selfService, referralTypes, topicRoutes, topicFields } from "@/lib/phase-one";
 import { contributionUploads } from "@/lib/contribution-files";
 import MultiSelect from "./multi-select";
 import WorkspaceHeader from "./workspace-header";
@@ -9,6 +9,7 @@ import SelectField from "./select-field";
 import LocationFields from "./location-fields";
 import { fieldOptions, multiFieldOptions } from "@/lib/form-options";
 import { displayField, listValues } from "@/lib/location-options";
+import { AttachmentField, AttachmentLink, FormattedText, LookupField, MonthField, RichTextField } from "./profile-fields";
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -26,18 +27,24 @@ function FieldLabel({label}) {
   const match = label.match(/^(.*) \((mandatory|optional)\)$/);
   return <span className="field-caption">{match ? <>{match[1]}<small>{match[2]==="mandatory"?"Required":"Optional"}</small></> : label}</span>;
 }
-function Fields({fields,values={},change,masters=[],help={},choices={}}) {
+function Fields({fields,values={},change,masters=[],help={},choices={},organisations=[],referenceOptions=[]}) {
   const captions = Object.fromEntries(fields.map(key=>[labelOf(key),<FieldLabel label={`${labelOf(key)} (${key.endsWith("*")?"mandatory":"optional"})`}/>]));
   return <div className="form-two">{fields.map(key=>{
     const name = labelOf(key);
     const type = masterType(name);
     const options = type && masters.filter(item=>item.type===type && (item.active || (values[name]||"").split(",").includes(item.id)));
     const caption = captions[name];
+    if (["Certificate","Project image"].includes(name)) return <AttachmentField key={name} caption={caption} purpose={name==="Certificate"?"certificate":"project-image"} value={values[name]} change={value=>change(name,value)} help={help[name]}/>;
+    if (["Start month","End month or current","Start year","End year"].includes(name)) return <MonthField key={name} caption={caption} name={name} value={values[name]} change={value=>change(name,value)} help={help[name]}/>;
+    if (name==="Client" || name==="Organisation") return <LookupField key={name} caption={caption} options={organisations} value={values[name]} change={value=>change(name,value)} help={help[name]}/>;
+    if (name==="Project reference") return <SelectField key={name} label={name} caption={caption} options={referenceOptions}
+      value={values[name]} onChange={value=>change(name,value)} help={help[name]}/>;
+    if (name==="Challenge, approach and result") return <RichTextField key={name} caption={caption} value={values[name]} change={value=>change(name,value)}/>;
     if(name==="Country") return <LocationFields key={name} values={values} change={change} caption={label=>captions[label]}
       help={help} includeState={Boolean(captions.State)} includeCity={Boolean(captions.City)}/>;
     if(captions.Country && ["State","City"].includes(name)) return null;
     if(choices[name] || fieldOptions[name]) return <SelectField key={name} label={name} caption={caption}
-      value={values[name]} onChange={v=>change(name,v)} options={choices[name] || fieldOptions[name]} help={help[name]}
+      value={values[name] || (name==="Project currency"?"USD":"")} onChange={v=>change(name,v)} options={choices[name] || fieldOptions[name]} help={help[name]}
       other={name==="Degree or diploma" ? "Other qualification" : undefined}/>;
     if(multiFieldOptions[name]) {
       const options = multiFieldOptions[name].map(item=>typeof item==="string"?{value:item,label:item}:item);
@@ -55,7 +62,7 @@ function Fields({fields,values={},change,masters=[],help={},choices={}}) {
       return <SelectField key={name} label={name} caption={caption} value={values[name]} onChange={v=>change(name,v)}
         options={options.map(item=>({value:item.id,label:item.name,disabled:!item.active}))} help={help[name]}/>;
     }
-    const long = /summary|description|body|challenge|comments|topics|opportunity|examples|prompts|methodology|team structure|your experience|your role in this work|anything else/i.test(name);
+    const long = /summary|description|body|challenge|comments|topics|opportunity|examples|prompts|methodology|team structure|your experience|your role in this work|anything else|projects you could write up/i.test(name);
     return <label key={name} className={long?"field wide":"field"}>{name==="Location" && captions.Country ? <FieldLabel label="Location notes (optional)"/> : caption}{long
       ? <textarea value={values[name]||""} maxLength={name==="Professional summary"?2600:12000} onChange={event=>change(name,event.target.value)}/>
       : <input type={name==="Confirmed time slot"?"datetime-local":"text"} value={name==="Confirmed time slot"?localDate(values[name]):values[name]||""} onChange={event=>change(name,name==="Confirmed time slot"&&event.target.value?new Date(event.target.value).toISOString():event.target.value)}/>} {help[name]&&<small>{help[name]}</small>}</label>;
@@ -73,6 +80,7 @@ const viewDescriptions = {
   Content: "Organise categories and manage updates on the Catalyst homepage.",
   Contributions: "Share opportunities, review submissions, and update their status.",
   "Feedback inbox": "Review Catalyst feedback, respond, and publish approved testimonials.",
+  "Admin accounts": "Grant new staff access to the portal.",
   "Master lists": "Maintain the shared options used in Catalyst profiles and forms."
 };
 
@@ -143,16 +151,24 @@ function Feed({data,profile,navigate}) {
   const [limit,setLimit] = useState(12);
   const pinned = data.updates.find(item=>item.pinned);
   const shown = data.updates.filter(item=>!category||item.category_id===category);
-  const suggestions = missingProfile(profile.sections||{},profile.fees||{},data.masters);
+  const count = {complete:0,total:0};
+  const suggestions = missingProfile(profile.sections||{},profile.fees||{},data.masters,count);
+  const percent = Math.min(suggestions.length?99:100,Math.round(100*count.complete/Math.max(1,count.total)));
   return <>
     <section className="welcome workspace-welcome"><div><h2>Welcome, {data.user.name.split(" ")[0]}</h2><p>Your profile is <strong>{profile.status||"draft"}</strong>.</p></div><Action kind="secondary" onClick={()=>navigate("Profile","Intro")}>View profile</Action></section>
     {pinned&&<section className="card announcement-card"><SectionHeading title={pinned.title}>{pinned.summary}</SectionHeading></section>}
     <div className="workspace-columns"><section className="card"><div className="section-toolbar"><SectionHeading title="Network updates"/><Select label="Filter by category" value={category} onChange={value=>{setCategory(value);setLimit(12);}} options={data.categories.map(item=>({value:item.id,label:item.label}))}/></div>
-      {shown.slice(0,limit).map(item=><details key={item.id}><summary>{item.title}</summary><p>{item.summary}</p><p>{item.body}</p>{/^https?:\/\//i.test(item.link)&&<a href={item.link}>Open resource</a>}</details>)}
+      <div className="network-updates">{shown.slice(0,limit).map(item=><article className="network-update" key={item.id}>
+        {item.image_url&&<img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
+        <h3>{item.title}</h3><p>{item.summary}</p>
+        {item.body&&<details><summary>Read more</summary><FormattedText value={item.body}/></details>}
+        {/^(https?):\/\//i.test(item.link)&&<a href={item.link}>Open resource</a>}
+      </article>)}</div>
       {!shown.length&&<p>No updates in this category.</p>}
       {shown.length>limit&&<Action onClick={()=>setLimit(limit+12)}>Load more</Action>}
     </section><div className="workspace-stack">
       <section className="card"><SectionHeading title="Profile suggestions"/>{profile.review_comment&&<p>{profile.review_comment}</p>}
+        <label className="profile-progress"><strong>{percent}% complete</strong><progress max="100" value={percent}/></label>
         {suggestions.length ? suggestions.slice(0,5).map((item,index)=><div key={index}><button className="link" onClick={()=>navigate(item.section==="Fees"?"Availability & Fees":"Profile",item.section)}>{item.text}</button></div>) : <p className="empty-copy">Your required profile details are complete.</p>}
         {suggestions.length>5&&<Action kind="secondary" onClick={()=>navigate("Profile","Review and submit")}>Review remaining fields</Action>}
       </section>
@@ -165,6 +181,7 @@ function Profile({data,profile,section,setSection,act,navigate}) {
   const stored = profile.sections||{};
   const [draft,setDraft] = useState(stored);
   const [dirty,setDirty] = useState(false);
+  const editedSection = useRef(null);
   const version = useRef(0);
   const writes = useRef(Promise.resolve());
   const [saveState,setSaveState] = useState("");
@@ -172,10 +189,11 @@ function Profile({data,profile,section,setSection,act,navigate}) {
   const pending = missingProfile(draft,profile.fees||{},data.masters);
   const names = [...Object.keys(sections),"Review and submit"];
   async function save() {
-    if (!dirty || !sections[section]) return true;
+    const target = editedSection.current;
+    if (!dirty || !sections[target]) return true;
     const savedVersion = version.current;
     setSaveState("Saving…");
-    const next = writes.current.then(()=>act("profile",{section,value:draft[section]},false));
+    const next = writes.current.then(()=>act("profile",{section:target,value:draft[target]},false));
     writes.current = next;
     const ok = await next;
     setSaveState(ok?"Saved":"Could not save. Retry below.");
@@ -188,40 +206,78 @@ function Profile({data,profile,section,setSection,act,navigate}) {
     return ()=>clearTimeout(timer);
   },[draft,dirty,section]);
   async function go(next) { if (await save()) setSection(next); }
-  function change(value) { version.current++;setDraft(previous=>({...previous,[section]:value}));setDirty(true); }
+  function change(value) { editedSection.current=section;version.current++;setDraft(previous=>({...previous,[section]:value}));setDirty(true); }
   const list = repeatable.includes(section);
-  const help=Object.fromEntries(data.guidance.filter(item=>item.key.startsWith("field:")).map(item=>[item.key.slice(6),item.body]));
+  const defaults = {
+    "Professional summary":"Summarise the work you do, your background and where you add value.",
+    "Total years":"Enter your total years of professional experience.",
+    "Impact sector years":"Enter the years you have worked in the impact or development sector.",
+    "Start month":"When did this role start?",
+    "End month or current":"When did this role end? Choose Current if you still work here.",
+    "Start year":"When did you begin this qualification?",
+    "End year":"When did you finish? Choose Current if it is ongoing.",
+    "Organisation":"Start typing to see a known organisation, or enter a new name.",
+    "Client":"Enter who commissioned the work. Use the next field to indicate whether they can be named.",
+    "Primary sector":"Select the sector you are best known for.",
+    "Top functional areas":"Choose the areas you want to show on your profile card.",
+    "Tools":"Select tools and software you use confidently.",
+    "Certificate":"Upload a private PDF, JPG or PNG that demonstrates this qualification.",
+    "Project reference":"Choose an existing referee or add a referee in References.",
+    "Project value band":"Select the approximate contract value. This is for internal use.",
+    "Project currency":"Choose the contract currency. The listed bands use the selected currency.",
+    "Project image":"Upload a photo that demonstrates the work.",
+    "Video link":"Add an HTTPS link to a video about this project."
+  };
+  const help=Object.fromEntries(Object.values(sections).flat().map(field=>{
+    const name=labelOf(field);
+    return [name,defaults[name]||`Enter or select the ${name.toLowerCase()} for this section.`];
+  }));
+  for(const item of data.guidance) if(item.key.startsWith("field:")&&item.body) help[item.key.slice(6)]=item.body;
   const entries = list ? draft[section]||[] : [];
-  return <div className="profile-layout">
+  const organisations=[...new Set(["Work experience","Memberships","Projects","References"].flatMap(key=>(draft[key]||[]).map(row=>row.Organisation||row.Client).filter(Boolean)))].sort();
+  const referenceOptions=[...new Map((draft.References||[]).filter(row=>row.Name&&row.Email).map(row=>[row.Email,{value:row.Email,label:`${row.Name} · ${row.Email}`}])).values()];
+  const intro=draft.Intro||{};
+  const expertise=draft.Expertise||{};
+  const displayedMaster=key=>visibleMasterSelections(key,expertise[key],data.masters)?.split(",").map(id=>data.masters.find(item=>item.id===id&&item.active)?.name).filter(Boolean).join(", ");
+  return <><section className="card profile-summary">
+    <SectionHeading title={[intro["First name"],intro["Last name"]].filter(Boolean).join(" ")||data.user.name}>{[intro.City,intro.Country].filter(Boolean).join(", ")}</SectionHeading>
+    <div className="row-actions">{displayedMaster("Primary sector")&&<Status>{displayedMaster("Primary sector")}</Status>}{displayedMaster("Top functional areas")&&<Status>{displayedMaster("Top functional areas")}</Status>}
+    {intro["Total years"]&&<span>{intro["Total years"]} years of experience</span>}</div>
+    {intro["Languages and proficiency"]&&<p>{intro["Languages and proficiency"]}</p>}
+    {/^(https?):\/\//i.test(intro["LinkedIn URL or none"]||"")&&<a href={intro["LinkedIn URL or none"]} rel="noreferrer">LinkedIn</a>}
+  </section><div className="profile-layout">
     <aside className="card profile-index"><SectionHeading title="Profile sections"/>
-      {names.map(name=><button type="button" key={name} aria-current={section===name?"step":undefined} onClick={()=>go(name)}>{name}{pending.some(item=>item.section===name)&&<small>Pending</small>}</button>)}
+      {names.map(name=><button type="button" key={name} aria-current={section===name?"step":undefined} onClick={()=>go(name)}>{sectionTitle(name)}{pending.some(item=>item.section===name)&&<small>Pending</small>}</button>)}
     </aside>
     <section className="card profile-editor">
-    <div className="section-toolbar"><SectionHeading title={section}>{data.user.name} · {data.user.email}</SectionHeading><Status>{profile.status||"draft"}</Status></div>
-    {section==="Review and submit" ? <>
+    <div className="section-toolbar"><SectionHeading title={sectionTitle(section)}>{data.user.name} · {data.user.email}</SectionHeading><Status>{profile.status||"draft"}</Status></div>
+    {section==="View profile"?<ProfilePreview profile={draft} masters={data.masters} hideInactive/>:section==="Review and submit" ? <>
+      {pending.length>0&&<p role="status">Complete the following required details before submitting your profile.</p>}
       {pending.map((item,index)=><p key={index}><button className="link" onClick={()=>item.section==="Fees"?navigate("Availability & Fees"):go(item.section)}>{item.text}</button></p>)}
       <ProfilePreview profile={draft} masters={data.masters} hideInactive/>
       {[["accurate","My information is accurate and I will keep it up to date"],["storage","Impact Beacon may store my profile and contact me about Catalyst activities"],["alerts","Send me news and opportunity alerts"]].map(([key,label])=><label key={key} className="switch-row"><input type="checkbox" checked={Boolean(consent[key])} onChange={e=>setConsent({...consent,[key]:e.target.checked})}/>{label}</label>)}
       <Action disabled={!consent.accurate||!consent.storage||pending.length>0} onClick={()=>act("submit",consent)}>Submit profile</Action>
     </> : <>
       {stored.prefill&&<p>Pre-filled profile. Check and edit each field before submitting.</p>}
-      {list ? <>{entries.map((entry,index)=><fieldset key={index}><legend>Entry {index+1}</legend>
-        <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} change={(name,value,reset)=>change(entries.map((row,i)=>i===index?{...row,...reset,[name]:value}:row))}/>
+      {section==="Memberships"&&<p>This section is optional. Complete the required fields for any membership you add.</p>}
+      {section==="Projects"&&<Action kind="secondary" onClick={()=>go("References")}>Add or edit a project reference</Action>}
+      {list ? <>{entries.map((entry,index)=><fieldset key={section+index}><legend>Entry {index+1}</legend>
+        <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} organisations={organisations} referenceOptions={referenceOptions} change={(name,value,reset)=>change(entries.map((row,i)=>i===index?{...row,...reset,[name]:value}:row))}/>
         <button className="link" onClick={()=>change(entries.filter((_,i)=>i!==index))}>Remove entry</button>
       </fieldset>)}<Action onClick={()=>change([...entries,{}])}>Add entry</Action></> :
         <Fields fields={sections[section]||[]} values={draft[section]} masters={data.masters} help={help} change={(name,value,reset)=>change({...draft[section],...reset,[name]:value})}/>}
       <div className="section-toolbar editor-footer"><span role="status">{saveState}</span><div className="row-actions"><Action kind="secondary" disabled={names.indexOf(section)<1} onClick={()=>go(names[names.indexOf(section)-1])}>Previous</Action><Action onClick={()=>go(names[names.indexOf(section)+1])}>Save and continue</Action></div></div>
     </>}
-  </section></div>;
+  </section></div></>;
 }
 
 function ProfilePreview({profile,masters,hideInactive}) {
   const display = value=>String(value||"").split(",").map(part=>masters.find(item=>item.id===part)?.name||part).join(", ");
-  return Object.keys(sections).map(name=><details key={name}><summary>{name}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{masterType(label)?display(value):displayField(label,value)}</dd></div>)}</dl>)}</details>);
+  return Object.keys(sections).map(name=><details key={name}><summary>{sectionTitle(name)}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{["Certificate","Project image"].includes(label)?<AttachmentLink id={value}>Download</AttachmentLink>:masterType(label)?display(value):displayField(label,value)}</dd></div>)}</dl>)}</details>);
 }
 
 function Fees({profile,act}) {
-  const [value,set] = useState({basis:[],...profile.fees});
+  const [value,set] = useState({basis:[],...profile.fees,currency:profile.fees?.currency||"USD"});
   const change = (key,input)=>{setModified(true);set(previous=>({...previous,[key]:input}));};
   const [modified,setModified] = useState(false);
   useEffect(()=>{
@@ -231,10 +287,10 @@ function Fees({profile,act}) {
   },[value,modified]);
   return <section className="card" onChange={()=>setModified(true)}><SectionHeading title="Availability and rates">Set the time you can offer and how you prefer to be paid.</SectionHeading><div className="form-two">
     <Select label="Weekly hours available (mandatory)" value={value.hours} onChange={v=>change("hours",v)} options={hourBands}/>
-    <Select label="Currency (mandatory)" value={value.currency} onChange={v=>change("currency",v)} options={["USD","GBP","EUR","CAD","AED","INR","Other"]}/>
+    <Select label="Currency (mandatory)" value={value.currency} onChange={v=>change("currency",v)} options={currencies}/>
     <Select label="Flexibility for smaller nonprofits (mandatory)" value={value.flexibility} onChange={v=>change("flexibility",v)} options={["Yes, open to a reduced rate","Depends on the project","No"]}/>
     <Select label="Interested in pro bono work" value={value.proBono} onChange={v=>change("proBono",v)} options={["Yes","No"]}/>
-    <fieldset className="wide"><legend>Preferred fee bases</legend><div className="choice-grid">{feeBasis.map(basis=><label className="switch-row" key={basis}><input type="checkbox" checked={value.basis.includes(basis)} onChange={event=>change("basis",event.target.checked?[...value.basis,basis]:value.basis.filter(item=>item!==basis))}/>{basis}</label>)}</div></fieldset>
+    <fieldset className="wide"><legend><FieldLabel label="Preferred fee basis (mandatory)"/></legend><div className="choice-grid">{feeBasis.map(basis=><label className="switch-row" key={basis}><input type="checkbox" checked={value.basis.includes(basis)} onChange={event=>change("basis",event.target.checked?[...value.basis,basis]:value.basis.filter(item=>item!==basis))}/>{basis}</label>)}</div></fieldset>
     {["Hourly","Daily"].filter(basis=>value.basis.includes(basis)).flatMap(basis=>["minimum","maximum"].map((part,index)=><label className="field" key={basis+part}><span>{basis} {part}</span><input type="number" min="0" value={value[basis]?.[index]||""} onChange={event=>{const next=[...(value[basis]||["",""])];next[index]=event.target.value;change(basis,next);}}/></label>))}
     <label className="field wide"><span>Notes</span><textarea maxLength={600} value={value.notes||""} onChange={event=>change("notes",event.target.value)}/></label>
   </div><div className="editor-footer"><Action onClick={()=>act("fees",value)}>Save availability and fees</Action></div></section>;
@@ -261,6 +317,20 @@ function Guidance({data,name}) {
   return <div><p>{guidance.body}</p>{guidance.video&&<a href={guidance.video} target="_blank" rel="noopener noreferrer">Watch the instructions</a>}</div>;
 }
 
+function EngagementTracker({entries,title="Engagement tracker"}) {
+  return <section className="card"><SectionHeading title={title}/>
+    {entries.length?<ul className="engagement-list">{entries.map(item=><li className="list-row" key={item.id}>
+      <div><strong>{item.title}</strong><small>{item.kind} · {formatDate(item.updated_at)}</small>{item.comment&&<p>{item.comment}</p>}</div>
+      <Status>{item.stage}</Status>
+    </li>)}</ul>:<p className="empty-copy">No contributions to track yet.</p>}
+  </section>;
+}
+
+function formatDate(value) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "";
+  return new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"long",year:"numeric"}).format(new Date(value));
+}
+
 function Contribution({data,act,upload,kind,setKind}) {
   const [draft,setDraft] = useState({});
   const [submission,setSubmission] = useState({});
@@ -270,7 +340,8 @@ function Contribution({data,act,upload,kind,setKind}) {
   const entries = data.engagements.filter(item=>item.kind===kind);
   const current=["shared","confirmed","documents released","changes requested","draft ready"];
   return <>
-    <section className="card contribution-nav"><Guidance data={data} name="overview"/><nav aria-label="Contribution types">{Object.keys(contributions).map(value=><button type="button" key={value} aria-current={kind===value?"true":undefined} onClick={()=>{if(value!==kind){setKind(value);setSubmission({});setSubmitted(false);}}}>{value}</button>)}</nav></section>
+    <section className="card contribution-nav"><Guidance data={data} name="overview"/><nav aria-label="Contribution types">{["Overview",...Object.keys(contributions)].map(value=><button type="button" key={value} aria-current={kind===value?"true":undefined} onClick={()=>{if(value!==kind){setKind(value);setSubmission({});setSubmitted(false);}}}>{value}</button>)}</nav></section>
+    {kind==="Overview"?<EngagementTracker entries={data.engagements}/>:<>
     <section className="card">
       <Guidance data={data} name={kind}/>
       <div className="section-toolbar"><SectionHeading title="Expression of Interest"/><Status>{interest?.active?"Active":interest?"Withdrawn":"Not submitted"}</Status></div>
@@ -281,7 +352,7 @@ function Contribution({data,act,upload,kind,setKind}) {
       <Fields fields={contributions[kind].interest.filter(item=>item!=="Introductions you can make*")} values={value} masters={data.masters} change={(name,input)=>setDraft({...draft,[kind]:{...value,[name]:input}})}/>
       <div className="row-actions editor-footer"><Action onClick={()=>act("interest",{kind,fields:value})}>Save interest</Action>{interest?.active&&<Action kind="secondary" onClick={()=>act("withdraw",{kind})}>Withdraw interest</Action>}</div>
     </section>
-    <section className="card"><SectionHeading title="Current opportunities"/>
+    <section className="card"><SectionHeading title={kind==="Case studies"?"Submit a case study":kind==="Grow the Circle"?"Submit a referral":"Current opportunities"}/>
       {!entries.some(item=>current.includes(item.stage))&&!(selfService.includes(kind)&&interest?.active)&&<p className="empty-copy">{interest?.active?"No open opportunities for this contribution type.":"Save an Expression of Interest to get started."}</p>}
       {selfService.includes(kind)&&interest?.active&&(submitted?<Action onClick={()=>setSubmitted(false)}>{kind==="Case studies"?"Submit another case study":"Submit another referral"}</Action>:
         <form onSubmit={async event=>{event.preventDefault();if(await upload("selfSubmit",{kind,fields:submission},event.currentTarget)){setSubmission({});setSubmitted(true);}}}>
@@ -293,7 +364,8 @@ function Contribution({data,act,upload,kind,setKind}) {
       {entries.filter(item=>current.includes(item.stage)).map(item=><Opportunity key={item.id+item.stage} item={item} data={data} act={act} upload={upload}/>)}
     </section>
     <section className="card"><SectionHeading title="Past contributions"/>{entries.filter(item=>!current.includes(item.stage)).map(item=><details key={item.id}><summary>{item.title} · {item.stage}</summary><p>{item.comment}</p><FileLinks data={data} id={item.id}/>{kind==="Proposals"&&item.stage==="inputs submitted"&&<Action kind="secondary" onClick={()=>act("withdrawProposal",{id:item.id})}>Withdraw</Action>}</details>)}{!entries.some(item=>!current.includes(item.stage))&&<p className="empty-copy">Nothing to show yet.</p>}</section>
-    <section className="card"><h2>Engagement tracker</h2>{data.interests.map(item=><p key={item.kind}>{item.kind} · interest {item.active?"active":"withdrawn"}</p>)}{data.engagements.map(item=><p key={item.id}>{item.title} · {item.stage}{item.comment&&` · ${item.comment}`}</p>)}</section>
+    <EngagementTracker entries={entries} title={kind+" tracker"}/>
+    </>}
   </>;
 }
 
@@ -307,13 +379,15 @@ function Opportunity({item,data,act,upload}) {
   const routeName=workflow.format==="Article / Blog"?route:"Session details";
   const legacy=workflow.version!==2;
   const fields=topic&&!legacy?topicFields[routeName]||[]:contributions[kind].response;
-  return <fieldset><legend>{item.title}</legend><p style={{whiteSpace:"pre-line"}}>{item.brief}</p><p>{item.comment}</p>
-    {stage==="shared"&&workflow.expiresAt&&<p>Confirm by {new Date(workflow.expiresAt).toLocaleString()}</p>}
+  return <fieldset><legend>{item.title}</legend>{(stage==="confirmed"||topic&&workflow.confirmedAt)&&<Status>Confirmed</Status>}<p style={{whiteSpace:"pre-line"}}>{item.brief}</p><p>{item.comment}</p>
+    {kind==="Proposals"&&workflow.proposalType&&<p>{[workflow.proposalType,...(workflow.sector||"").split(",").map(id=>data.masters.find(master=>master.id===id&&master.active)?.name)].filter(Boolean).join(" · ")}</p>}
+    {kind==="Client calls"&&workflow.clientPurpose&&<dl><dt>Client and purpose</dt><dd>{workflow.clientPurpose}</dd><dt>Expected role</dt><dd>{workflow.expectedRole}</dd><dt>Proposed date or window</dt><dd>{workflow.proposedWindow}</dd></dl>}
+    {stage==="shared"&&workflow.expiresAt&&<p>Confirm by {formatDate(workflow.expiresAt)}</p>}
     {stage==="shared"&&(!legacy?<div className="row-actions"><Action onClick={()=>act("confirmContribution",{id:item.id})}>Confirm</Action><Action onClick={()=>act("respond",{id:item.id,decline:true})}>Decline</Action></div>:<Action onClick={()=>act("confirmContribution",{id:item.id})}>Confirm</Action>)}
     {stage!=="shared"&&<FileLinks data={data} id={item.id}/>}
     {stage==="draft ready"&&<><p style={{whiteSpace:"pre-line"}}>{workflow.draftText}</p><label className="field"><span>Requested edits</span><textarea value={values.comment||""} onChange={event=>change("comment",event.target.value)}/></label><Action onClick={()=>act("approveDraft",{id:item.id,approve:true})}>Approve final draft</Action><Action onClick={()=>act("approveDraft",{id:item.id,comment:values.comment})}>Request edits</Action></>}
     {["confirmed","documents released","changes requested"].includes(stage)&&<form onSubmit={event=>{event.preventDefault();upload("respond",{id:item.id,fields:values,route,method},event.currentTarget);}}>
-      {topic&&workflow.inputsDue&&<p>Inputs due {new Date(workflow.inputsDue).toLocaleString()}</p>}
+      {topic&&workflow.inputsDue&&<p>Inputs due {formatDate(workflow.inputsDue)}</p>}
       {topic&&workflow.format==="Article / Blog"&&<Select label="How would you like to contribute?" value={route} options={topicRoutes.slice(0,3)} onChange={setRoute}/>}
       {(kind==="Client calls"||route==="Talk it through")&&workflow.schedulingLink&&<p><a href={workflow.schedulingLink} target="_blank" rel="noopener noreferrer">Open scheduling calendar</a>. Enter the booked time below.</p>}
       {kind==="Proposals"&&<><Select label="How will you submit inputs?" value={method} onChange={setMethod} options={[{value:"form",label:"Your Inputs form"},{value:"file",label:"Upload Word or PDF"}]}/>{method==="file"&&<Upload purpose="inputs" label="Your inputs" required/>}</>}
@@ -330,14 +404,20 @@ function Opportunity({item,data,act,upload}) {
 
 function Feedback({data,act}) {
   const [form,setForm] = useState({});
+  const [mode,setMode] = useState("Feedback");
   const change = (key,value)=>setForm({...form,[key]:value});
-  return <div className="workspace-columns feedback-layout"><section className="card"><SectionHeading title="Send feedback"/>
-    <Select label="Category" value={form.category} options={feedbackCategories} onChange={v=>change("category",v)}/>
-    <label className="field"><span>Comments</span><textarea maxLength={1500} value={form.comments||""} onChange={event=>change("comments",event.target.value)}/></label>
+  return <div className="workspace-columns feedback-layout"><section className="card"><SectionHeading title={mode==="Feedback"?"Send feedback":mode==="Testimonial"?"Give a testimonial":mode}/>
+    <nav className="row-actions" aria-label="Feedback forms">{["Feedback","Testimonial","Talk to other Catalysts"].map(item=><Action key={item} kind={mode===item?"primary":"secondary"} aria-pressed={mode===item} onClick={()=>{setMode(item);setForm({});}}>{item}</Action>)}</nav>
+    {mode==="Feedback"&&<Select label="Category (mandatory)" value={form.category} options={feedbackCategories.slice(0,-2)} onChange={v=>change("category",v)}/>}
+    <label className="field"><span>{mode==="Feedback"?"Comments":mode==="Testimonial"?"Testimonial":"What would you like to discuss?"}</span><textarea maxLength={1500} value={form.comments||""} onChange={event=>change("comments",event.target.value)}/></label>
+    {mode==="Feedback"&&<>
     <Select label="Rating (optional)" value={form.rating} options={["1","2","3","4","5"]} onChange={v=>change("rating",v)}/>
     <Select label="May we contact you?" value={form.contact} options={["Yes","No"]} onChange={v=>change("contact",v)}/>
-    {form.category==="Testimonial"&&<Select label="Permission to publish" value={form.permission} options={["Name, role and photo","Name only","Do not publish"]} onChange={v=>change("permission",v)}/>}
-    <Action onClick={async()=>{if(await act("feedback",form))setForm({});}}>Send feedback</Action>
+    <AttachmentField key={form.screenshot?"attached":"screenshot"} purpose="feedback-screenshot" caption="Screenshot (optional)" value={form.screenshot} change={value=>change("screenshot",value)}/>
+    </>}
+    {mode==="Testimonial"&&<><label className="field">Project or context (optional)<input value={form.context||""} onChange={event=>change("context",event.target.value)}/></label><Select label="Permission to publish (mandatory)" value={form.permission} options={["Name, role and photo","Name only","Do not publish"]} onChange={v=>change("permission",v)}/></>}
+    {mode==="Talk to other Catalysts"&&<label className="field">Sectors or areas of interest (optional)<input value={form.interests||""} onChange={event=>change("interests",event.target.value)}/></label>}
+    <Action onClick={async()=>{if(await act("feedback",{...form,category:mode==="Feedback"?form.category:mode}))setForm({});}}>Submit</Action>
   </section><section className="card"><SectionHeading title="Feedback history"/>{data.feedback.map(item=><div className="list-row" key={item.id}><div><strong>{item.category}</strong><p>{item.fields.comments}</p>{item.reply&&<p>Impact Beacon: {item.reply}</p>}</div></div>)}{!data.feedback.length&&<p className="empty-copy">You haven’t sent feedback yet.</p>}</section></div>;
 }
 
@@ -353,6 +433,7 @@ function Admin({view,data,act,refresh,upload}) {
   const [masterBusy,setMasterBusy]=useState(false);
   const [guidanceKey,setGuidanceKey]=useState("overview");
   const [guidanceDraft,setGuidanceDraft]=useState(null);
+  const [contributionTab,setContributionTab]=useState("Queue");
   const guidance=guidanceDraft||data.guidance.find(item=>item.key===guidanceKey)||{};
   const change = (key,value)=>setForm({...form,[key]:value});
   const catalystName = id=>data.profiles.find(item=>item.id===id)?.name||"Catalyst";
@@ -369,6 +450,14 @@ function Admin({view,data,act,refresh,upload}) {
     try {return await legacy(action,payload);}
     finally {setMasterBusy(false);}
   }
+  if (view==="Admin accounts") return <section className="card"><SectionHeading title="Add an admin"/>
+    <form onSubmit={async event=>{event.preventDefault();if(await legacy("createAdmin",form))setForm({});}}>
+      <label className="field">Name<input required value={form.name||""} onChange={event=>change("name",event.target.value)}/></label>
+      <label className="field">Email<input type="email" required value={form.email||""} onChange={event=>change("email",event.target.value)}/></label>
+      <label className="field">Password<input type="password" autoComplete="new-password" minLength={8} required value={form.password||""} onChange={event=>change("password",event.target.value)}/></label>
+      <button className="button primary">Create admin</button>
+    </form>{notice&&<p role="status">{notice}</p>}
+  </section>;
   if (view==="Content") return <div className="workspace-columns content-layout">
     <section className="card"><SectionHeading title="Homepage categories"/><div className="form-two"><label className="field"><span>Category name</span><input value={category.label||""} onChange={e=>setCategory({...category,label:e.target.value})}/></label>
       <label className="field"><span>Display order</span><input type="number" value={category.position||0} onChange={e=>setCategory({...category,position:e.target.value})}/></label>
@@ -379,6 +468,7 @@ function Admin({view,data,act,refresh,upload}) {
     <section className="card"><h2>{form.id?"Edit update":"Create update"}</h2>
       <Select label="Category" value={form.category_id} options={data.categories.map(item=>({value:item.id,label:item.label}))} onChange={v=>change("category_id",v)}/>
       <Fields fields={["Title*","Summary*","Body","Link"]} values={{Title:form.title,Summary:form.summary,Body:form.body,Link:form.link}} change={(key,v)=>change(key.toLowerCase(),v)}/>
+      <label className="field">Cover image URL<input type="url" value={form.image_url||""} onChange={event=>change("image_url",event.target.value)}/></label>
       <div className="form-two schedule-fields">{["publish_at","expires_at"].map(key=><label className="field" key={key}><span>{key==="publish_at"?"Publish at":"Expire at"}</span><input type="datetime-local" value={localDate(form[key])} onChange={e=>change(key,e.target.value?new Date(e.target.value).toISOString():"")}/></label>)}</div>
       {["published","pinned"].map(key=><label className="switch-row" key={key}><input type="checkbox" checked={Boolean(form[key])} onChange={e=>change(key,e.target.checked)}/>{key==="published"?"Publish":"Pin as announcement"}</label>)}
       <Action onClick={async()=>{if(await act("update",form))setForm({});}}>Save update</Action>
@@ -386,6 +476,8 @@ function Admin({view,data,act,refresh,upload}) {
     </section>
   </div>;
   if (view==="Contributions") return <>
+    <nav className="row-actions" aria-label="Admin contribution sections">{["Queue","Engagement tracker"].map(item=><Action key={item} kind={contributionTab===item?"primary":"secondary"} aria-pressed={contributionTab===item} onClick={()=>setContributionTab(item)}>{item}</Action>)}</nav>
+    {contributionTab==="Engagement tracker"?<EngagementTracker entries={data.engagements.map(item=>({...item,comment:[catalystName(item.user_id),item.comment].filter(Boolean).join(" · ")}))}/>:<>
     <section className="card"><h2>Contribution instructions</h2>
       <Select label="Instructions for" value={guidanceKey} options={["overview",...Object.keys(contributions),...Array.from(new Set(Object.values(sections).flat().map(labelOf))).map(label=>({value:"field:"+label,label:"Profile field · "+label}))]} onChange={value=>{if(value){setGuidanceKey(value);setGuidanceDraft(null);}}}/>
       <label className="field"><span>Instruction text</span><textarea value={guidance.body||""} onChange={event=>setGuidanceDraft({...guidance,body:event.target.value})}/></label>
@@ -400,16 +492,18 @@ function Admin({view,data,act,refresh,upload}) {
         {form.topics.map((topic,index)=><fieldset key={index}><legend>Topic {index+1}</legend><Fields fields={["Title*","Prompts (one per line)*"]} values={{Title:topic.title,"Prompts (one per line)":topic.brief}} change={(name,v)=>change("topics",form.topics.map((item,i)=>i===index?{...item,[name==="Title"?"title":"brief"]:v}:item))}/></fieldset>)}
         {form.topics.length===3&&<Action onClick={()=>change("topics",[...form.topics,{}])}>Add fourth topic</Action>}
       </>:<Fields fields={["Title*","Opportunity brief*"]} values={{Title:form.title,"Opportunity brief":form.brief}} change={(name,v)=>change(name==="Title"?"title":"brief",v)}/>}
-      <div className="form-two schedule-fields"><label className="field"><span>Confirm before</span><input type="datetime-local" required value={localDate(form.expiresAt)} onChange={event=>change("expiresAt",event.target.value?new Date(event.target.value).toISOString():"")}/></label>
+      {form.kind==="Client calls"&&<div className="form-two">{[["clientPurpose","Client and purpose"],["expectedRole","Expected role"],["proposedWindow","Proposed date or window"]].map(([key,label])=><label className="field" key={key}>{label}<input required value={form[key]||""} onChange={event=>change(key,event.target.value)}/></label>)}</div>}
+      <div className="form-two schedule-fields"><label className="field"><span>Expiry date and time</span><input type="datetime-local" required value={localDate(form.expiresAt)} onChange={event=>change("expiresAt",event.target.value?new Date(event.target.value).toISOString():"")}/></label>
       <label className="field"><span>Reminder hours before expiry</span><input type="number" min="1" max="720" value={form.reminderHours??48} onChange={event=>change("reminderHours",event.target.value)}/></label></div>
       {(form.kind==="Client calls"||form.format==="Article / Blog")&&<label className="field"><span>Scheduling URL</span><input required type="url" value={form.schedulingLink||""} onChange={event=>change("schedulingLink",event.target.value)}/></label>}
-      {form.kind==="Proposals"&&<><Upload purpose="documents" label="Draft proposal and opportunity documents" required/><h3>Tailor the Your Inputs form</h3><Fields fields={contributions.Proposals.response.map(labelOf)} values={form.prompts} change={(key,value)=>change("prompts",{...form.prompts,[key]:value})}/></>}
+      {form.kind==="Proposals"&&<><Fields fields={["Proposal type","Sector"]} values={form} choices={{"Proposal type":multiFieldOptions["Proposal types"]}} masters={data.masters} change={change}/>
+        <Upload purpose="documents" label="Draft proposal and opportunity documents" required/><h3>Tailor the Your Inputs form</h3><Fields fields={contributions.Proposals.response.map(labelOf)} values={form.prompts} change={(key,value)=>change("prompts",{...form.prompts,[key]:value})}/></>}
       {data.interests.filter(item=>item.active&&item.kind===form.kind).map(item=><label className="switch-row" key={item.user_id}><input type="checkbox" checked={(form.ids||[]).includes(item.user_id)} onChange={event=>change("ids",event.target.checked?[...(form.ids||[]),item.user_id]:(form.ids||[]).filter(id=>id!==item.user_id))}/><span>{catalystName(item.user_id)}<small>{Object.entries(item.fields).filter(([,value])=>value).map(([key,value])=>displayField(key,value)).join(" · ")}</small></span></label>)}
       <button className="button primary" disabled={!form.ids?.length}>Share with selected Catalysts</button>
       </form>
     </section>
-    <section className="card"><h2>Contribution queue and tracker</h2>{data.engagements.map(item=><details key={item.id}><summary>{item.title} · {catalystName(item.user_id)} · {item.stage}</summary><p>{item.brief}</p>
-      <dl>{Object.entries(item.response).map(([key,value])=><div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><FileLinks data={data} id={item.id}/>
+    <section className="card"><h2>Contribution queue</h2>{data.engagements.map(item=><details key={item.id}><summary>{item.title} · {catalystName(item.user_id)} · {item.stage}</summary><p>{item.brief}</p>
+      <dl>{Object.entries(item.response).map(([key,value])=><div key={key}><dt>{key}</dt><dd>{key==="Challenge, approach and result"?<FormattedText value={value}/>:value}</dd></div>)}</dl><FileLinks data={data} id={item.id}/>
       {item.kind==="Thought leadership"&&["submitted","in review","topic call booked","draft changes requested","draft ready"].includes(item.stage)&&<form onSubmit={event=>{event.preventDefault();upload("sendDraft",{id:item.id,draftText:detail[item.id]?.draftText},event.currentTarget);}}>
         <label className="field"><span>Final draft text</span><textarea value={detail[item.id]?.draftText||""} onChange={event=>setDetail({...detail,[item.id]:{...detail[item.id],draftText:event.target.value}})}/></label>
         <Upload purpose="draft" label="Draft document"/>
@@ -418,9 +512,12 @@ function Admin({view,data,act,refresh,upload}) {
       <Select label="Next stage" value={detail[item.id]?.stage} options={stages[item.kind]||[]} onChange={value=>setDetail({...detail,[item.id]:{...detail[item.id],stage:value}})}/>
       <label className="field"><span>Comment</span><input value={detail[item.id]?.comment||""} onChange={event=>setDetail({...detail,[item.id]:{...detail[item.id],comment:event.target.value}})}/></label>
       <Action onClick={()=>act("stage",{id:item.id,...detail[item.id]})}>Update stage</Action>
+      {["Thought leadership","Case studies"].includes(item.kind)&&item.stage==="approved"&&<Action onClick={()=>act("stage",{id:item.id,stage:"published",comment:detail[item.id]?.comment||item.comment})}>Publish</Action>}
+      {item.kind==="Case studies"&&["submitted","in review","changes requested"].includes(item.stage)&&<Action onClick={()=>act("stage",{id:item.id,stage:"approved",comment:detail[item.id]?.comment||item.comment})}>Approve case study</Action>}
     </details>)}</section>
-  </>;
+  </>}</>;
   if (view==="Feedback inbox") return <section className="card"><SectionHeading title="Inbox"/>{!data.feedback.length&&<p className="empty-copy">There’s no feedback to review yet.</p>}{data.feedback.map(item=><details key={item.id}><summary>{item.category} · {catalystName(item.user_id)}</summary><p>{item.fields.comments}</p><p>{item.fields.permission}</p>
+    {item.fields.context&&<p>Context: {item.fields.context}</p>}{item.fields.interests&&<p>Areas of interest: {item.fields.interests}</p>}<AttachmentLink id={item.fields.screenshot}>Download screenshot</AttachmentLink>
     <label className="field"><span>Reply</span><textarea value={detail[item.id]??item.reply} onChange={event=>setDetail({...detail,[item.id]:event.target.value})}/></label><Action onClick={()=>act("reply",{id:item.id,reply:detail[item.id]??item.reply})}>Save reply</Action>
     {item.category==="Testimonial"&&!item.fields.published&&["Name only","Name, role and photo"].includes(item.fields.permission)&&<Action onClick={()=>act("publishTestimonial",{id:item.id})}>Publish testimonial</Action>}
   </details>)}</section>;
@@ -483,7 +580,7 @@ function localDate(date) {
   return new Date(value.getTime()-value.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
 
-const initialNavigation={view:"",section:"Intro",kind:Object.keys(contributions)[0]};
+const initialNavigation={view:"",section:"Intro",kind:"Overview"};
 const navigationKey=user=>`impact-beacon:navigation:${user.role}:${user.id}`;
 function readNavigation(user) {
   if(!user)return initialNavigation;
@@ -491,7 +588,7 @@ function readNavigation(user) {
     const stored=JSON.parse(localStorage.getItem(navigationKey(user))||"{}")||{};
     return {
       view:typeof stored.view==="string"?stored.view:"",
-      section:Object.hasOwn(sections,stored.section)||stored.section==="Review and submit"?stored.section:"Intro",
+      section:Object.hasOwn(sections,stored.section)||["Review and submit","View profile"].includes(stored.section)?stored.section:"Intro",
       kind:Object.hasOwn(contributions,stored.kind)?stored.kind:initialNavigation.kind
     };
   } catch {return initialNavigation;}
@@ -539,7 +636,7 @@ export default function Home() {
   if (!data) return <main className="fatal"><p role="status">{notice||"Loading Impact Beacon…"}</p>{notice&&<Action onClick={refresh}>Retry</Action>}</main>;
   if (!data.user) return <Login refresh={refresh}/>;
   const admin=data.user.role!=="catalyst";
-  const views=admin?["Catalyst registry","Content","Contributions","Feedback inbox",...(data.user.role==="super_admin"?["Master lists"]:[])]:["Homepage","Profile","Availability & Fees","My Contributions","Feedback"];
+  const views=admin?["Catalyst registry","Content","Contributions","Feedback inbox",...(data.user.role==="super_admin"?["Master lists","Admin accounts"]:[])]:["Homepage","Profile","Availability & Fees","My Contributions","Feedback"];
   const {view,section,kind}=navigation;
   const active=views.includes(view)?view:views[0];
   const profile=data.profiles[0]||{};
@@ -554,7 +651,7 @@ export default function Home() {
   return <div className="portal phase-one"><aside className="sidebar"><div className="side-brand portal-brand"><img className="portal-wordmark" src="/brand/impact-beacon-white.svg" width="150" height="56" alt="Impact Beacon"/><small>{admin?"Staff workspace":"Catalyst workspace"}</small></div>
     <nav aria-label="Portal pages">{views.map(item=><button key={item} className={active===item?"active":""} aria-current={active===item?"page":undefined} onClick={()=>navigate(item)}>{item}</button>)}</nav>
     <div className="workspace-user"><span className="workspace-avatar" aria-hidden="true">{initials}</span><div><strong>{data.user.name}</strong><small>{roleNames[data.user.role]}</small></div></div>
-  </aside><main className="workspace"><WorkspaceHeader title={active} description={viewDescriptions[active]} onSignOut={signOut} signingOut={signingOut}/>
+  </aside><main className="workspace"><WorkspaceHeader title={active} description={viewDescriptions[active]} user={data.user} onViewProfile={admin?undefined:()=>navigate("Profile","View profile")} onSignOut={signOut} signingOut={signingOut}/>
     {notice&&<div className={notice==="Saved."?"workspace-notice success":"workspace-notice"} role="status">{notice}<button type="button" aria-label="Dismiss message" onClick={()=>setNotice("")}>×</button></div>}
     {admin?<Admin key={active} view={active} data={data} act={act} refresh={refresh} upload={upload}/>:
       active==="Homepage"?<Feed data={data} profile={profile} navigate={navigate}/>:

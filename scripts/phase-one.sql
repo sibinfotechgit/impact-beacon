@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS portal_categories (
   position integer NOT NULL DEFAULT 0,
   visible boolean NOT NULL DEFAULT true
 );
+
+CREATE TABLE IF NOT EXISTS portal_attachments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose text NOT NULL CHECK (purpose IN ('certificate','project-image','feedback-screenshot')),
+  name text NOT NULL,
+  media_type text NOT NULL,
+  contents bytea NOT NULL
+);
 INSERT INTO portal_categories(label) SELECT unnest(ARRAY['News','Upcoming projects','Newsletters','Resources','Videos','Photos','Events','Webinars','Case studies','Articles','Testimonials']) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS portal_updates (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -37,6 +46,7 @@ CREATE TABLE IF NOT EXISTS portal_updates (
   publish_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz,
   pinned boolean NOT NULL DEFAULT false
 );
+ALTER TABLE portal_updates ADD COLUMN IF NOT EXISTS image_url text NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS portal_one_pin ON portal_updates(pinned) WHERE pinned;
 
 CREATE TABLE IF NOT EXISTS portal_interests (

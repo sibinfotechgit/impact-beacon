@@ -257,6 +257,38 @@
 .phase-one .choice-grid .switch-row { background: #fff; border: 1px solid var(--line); }
 
 .profile-layout { display: grid; grid-template-columns: minmax(190px, .65fr) minmax(0, 2.35fr); gap: 1.25rem; align-items: start; }
+.workspace-status { white-space: nowrap; flex-shrink: 0; }
+.workspace-account { position: relative; }
+.workspace-account > summary { cursor: pointer; font-weight: 600; }
+.workspace-account-menu {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: calc(100% + .75rem);
+  display: grid;
+  gap: .75rem;
+  min-width: min(16rem, 80vw);
+  padding: 1rem;
+  border-radius: .75rem;
+  background: var(--white, #fff);
+  color: #172720;
+  box-shadow: 0 .5rem 1.5rem rgb(31 51 41 / 18%);
+}
+.workspace-account-menu .link { justify-self: start; }
+.workspace-account-menu small { overflow-wrap: anywhere; }
+.network-updates { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(13rem,100%),1fr)); gap: 1rem; }
+.network-update { display: grid; align-content: start; gap: .5rem; padding: 1rem; border: 1px solid #dbe8e1; border-radius: .75rem; overflow-wrap: anywhere; }
+.network-update :is(h3,p) { margin: 0; }
+.network-update > img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .5rem; }
+.profile-progress { display: grid; gap: .35rem; margin-bottom: .75rem; }
+.profile-progress progress { width: 100%; accent-color: #176b4d; }
+.profile-summary { margin-bottom: 1rem; }
+.phase-one .form-two > .month-field { display: block; grid-row: span 3; min-width: 0; }
+.month-field .row-actions { flex-wrap: wrap; }
+.month-field small { display: block; }
+.formatted-text img { display: block; width: auto; max-width: 100%; max-height: 30rem; }
+.formatted-text { overflow-wrap: anywhere; }
+.engagement-list { list-style: none; margin: 0; padding: 0; }
 .phase-one .profile-index { padding: .95rem; }
 .profile-index .section-heading { padding: .35rem .5rem 0; }
 .profile-index h2 { font-size: 1.15rem; }

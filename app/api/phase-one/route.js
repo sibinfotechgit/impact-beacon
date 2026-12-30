@@ -48,6 +48,12 @@ function secureUrl(value) {
   try { return new URL(value).protocol==="https:"; } catch { return false; }
 }
 
+async function requireAttachment(client,user,value,purpose) {
+  if (!value) return;
+  const result = await client.query("SELECT 1 FROM portal_attachments WHERE id::text=$1 AND owner_id=$2 AND purpose=$3",[value,user.id,purpose]);
+  if (!result.rowCount) throw invalid("Choose a file uploaded to your account.");
+}
+
 async function validateSelections(client,value,previous) {
   const entries = [value].flat();
   const old = [previous||{}].flat();
@@ -123,6 +129,17 @@ async function catalystAction(client,user,action,data,files) {
         ? (Array.isArray(data.value) ? data.value.slice(0,100).map(item=>cleanFields(item,fields)) : [])
         : cleanFields(data.value,fields);
       await validateSelections(client,value,profile.sections[data.section]);
+      for (const [index,entry] of [value].flat().entries()) {
+        await requireAttachment(client,user,entry.Certificate,"certificate");
+        await requireAttachment(client,user,entry["Project image"],"project-image");
+        if (entry["Video link"] && !secureUrl(entry["Video link"])) throw invalid("Enter an HTTPS video link.");
+        if(data.section==="Projects") {
+          entry["Project currency"] ||= "USD";
+          if(entry["Project reference"] && entry["Project reference"]!==profile.sections.Projects?.[index]?.["Project reference"] &&
+             !(profile.sections.References||[]).some(reference=>reference.Email===entry["Project reference"]))
+            throw invalid("Select an existing professional reference.");
+        }
+      }
       await client.query("UPDATE portal_profiles SET sections=jsonb_set(sections,ARRAY[$2::text],$3::jsonb),status=CASE WHEN status='approved' THEN 'submitted' ELSE status END,updated_at=now() WHERE user_id=$1",[user.id,data.section,json(value)]);
       return;
     }
@@ -222,7 +239,9 @@ async function catalystAction(client,user,action,data,files) {
   if (action === "feedback") {
     if (!feedbackCategories.includes(data.category) || !text(data.comments)) throw invalid("Choose a category and enter your comments.");
     if (data.category==="Testimonial" && !["Name, role and photo","Name only","Do not publish"].includes(data.permission)) throw invalid("Select a publication permission.");
-    const fields = {comments:text(data.comments).slice(0,1500),permission:text(data.permission),rating:["1","2","3","4","5"].includes(data.rating)?data.rating:"",contact:text(data.contact)};
+    const screenshot = text(data.screenshot);
+    await requireAttachment(client,user,screenshot,"feedback-screenshot");
+    const fields = {comments:text(data.comments).slice(0,1500),permission:text(data.permission),rating:["1","2","3","4","5"].includes(data.rating)?data.rating:"",contact:text(data.contact),screenshot,context:text(data.context).slice(0,600),interests:text(data.interests).slice(0,600)};
     await client.query("INSERT INTO portal_feedback(user_id,category,fields) VALUES($1,$2,$3)",[user.id,data.category,json(fields)]);
     return;
   }
@@ -273,10 +292,12 @@ async function adminAction(client,user,action,data,files) {
     if (!text(data.title) || !text(data.summary) || !data.category_id) throw invalid("Enter a title, summary and category.");
     const link = text(data.link);
     if (link && !/^https?:\/\//i.test(link)) throw invalid("Enter an HTTP or HTTPS link.");
-    const values = [data.category_id,text(data.title),text(data.summary),text(data.body),link,data.published===true,data.publish_at||null,data.expires_at||null,data.pinned===true];
+    const image = text(data.image_url);
+    if(image && !secureUrl(image)) throw invalid("Enter an HTTPS cover image URL.");
+    const values = [data.category_id,text(data.title),text(data.summary),text(data.body),link,data.published===true,data.publish_at||null,data.expires_at||null,data.pinned===true,image];
     if (data.pinned) await client.query("UPDATE portal_updates SET pinned=false WHERE pinned");
-    if (data.id) await client.query("UPDATE portal_updates SET category_id=$1,title=$2,summary=$3,body=$4,link=$5,published=$6,publish_at=coalesce($7,now()),expires_at=$8,pinned=$9 WHERE id=$10",[...values,data.id]);
-    else await client.query("INSERT INTO portal_updates(category_id,title,summary,body,link,published,publish_at,expires_at,pinned) VALUES($1,$2,$3,$4,$5,$6,coalesce($7,now()),$8,$9)",values);
+    if (data.id) await client.query("UPDATE portal_updates SET category_id=$1,title=$2,summary=$3,body=$4,link=$5,published=$6,publish_at=coalesce($7,now()),expires_at=$8,pinned=$9,image_url=$10 WHERE id=$11",[...values,data.id]);
+    else await client.query("INSERT INTO portal_updates(category_id,title,summary,body,link,published,publish_at,expires_at,pinned,image_url) VALUES($1,$2,$3,$4,$5,$6,coalesce($7,now()),$8,$9,$10)",values);
     return;
   }
   if (action === "share") {
@@ -292,6 +313,17 @@ async function adminAction(client,user,action,data,files) {
     const hours=Number(data.reminderHours||48);
     if(!Number.isInteger(hours)||hours<1||hours>720) throw invalid("Choose reminder lead time from 1 to 720 hours.");
     const workflow={version:2,expiresAt:expires.toISOString(),reminderHours:hours,format,schedulingLink:text(data.schedulingLink),prompts:cleanFields(data.prompts,contributions.Proposals.response)};
+    if(kind==="Proposals"){
+      const details = await required(client,data,["Proposal type","Sector"]);
+      workflow.proposalType = details["Proposal type"];
+      workflow.sector = details.Sector;
+    }
+    if(kind==="Client calls"){
+      workflow.clientPurpose=text(data.clientPurpose);
+      workflow.expectedRole=text(data.expectedRole);
+      workflow.proposedWindow=text(data.proposedWindow);
+      if(!workflow.clientPurpose||!workflow.expectedRole||!workflow.proposedWindow) throw invalid("Enter the call purpose, expected role and proposed date or window.");
+    }
     for(const topic of topics) {
       const result = await client.query(`INSERT INTO portal_engagements(user_id,kind,title,brief,workflow)
         SELECT i.user_id,i.kind,$3,$4,$5 FROM portal_interests i JOIN users u ON u.id=i.user_id
@@ -309,6 +341,7 @@ async function adminAction(client,user,action,data,files) {
     const entry = (await client.query("SELECT * FROM portal_engagements WHERE id=$1 FOR UPDATE",[data.id])).rows[0];
     if (!entry || !stages[normalizeKind(entry.kind)]?.includes(data.stage) || ["shared","declined","withdrawn","confirmed","documents released"].includes(entry.stage)) throw invalid("This stage is unavailable.");
     if(entry.kind==="Thought leadership"&&entry.workflow.version===2&&((data.stage==="approved"&&entry.stage!=="approved")||(data.stage==="published"&&entry.stage!=="approved"))) throw invalid("The Catalyst must approve the final draft first.");
+    if(entry.kind==="Case studies"&&data.stage==="published"&&entry.stage!=="approved") throw invalid("Approve the case study before publishing.");
     if(entry.kind==="Proposals"&&entry.stage==="inputs submitted"&&data.stage!=="proposal submitted") throw invalid("Record proposal submission first.");
     if(entry.kind==="Client calls"&&entry.stage==="briefing call booked"&&data.stage!=="client call held") throw invalid("Record the client call first.");
     await client.query("UPDATE portal_engagements SET stage=$2,comment=$3,updated_at=now() WHERE id=$1",[data.id,data.stage,text(data.comment)]);
