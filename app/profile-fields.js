@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 const months = Array.from({length:12},(_,i)=>String(i+1).padStart(2,"0"));
 
 export function MonthField({name,caption,help,value="",change}) {
+  const helpId = useId();
   const current = /^current/i.test(value);
   const match = value.match(/^(\d{4})(?:-(\d{2}))?/);
   const [year,setYear] = useState(match?.[1] || "");
@@ -17,26 +18,32 @@ export function MonthField({name,caption,help,value="",change}) {
   },[]);
   const years = Array.from({length:new Date().getFullYear()+6-1900},(_,i)=>String(new Date().getFullYear()+5-i));
   if (year && !years.includes(year)) years.push(year);
-  return <fieldset className="field month-field"><legend>{caption}</legend>
-    {hasMonthPicker?<input type="month" aria-label={name} value={current||!year||!month?"":year+"-"+month} disabled={current} onChange={event=>{
+  const endDate = /^end/i.test(name);
+  const dateLabel = endDate ? "End date" : "Start date";
+  return <div className="field month-field"><span>{caption}</span>
+    <div className="month-control">
+    {hasMonthPicker?<input type="month" aria-label={dateLabel} aria-describedby={helpId} value={current||!year||!month?"":year+"-"+month} disabled={current} onChange={event=>{
       const [nextYear="",nextMonth=""] = event.target.value.split("-");
       setYear(nextYear);
       setMonth(nextMonth);
       change(event.target.value);
-    }}/>:<div className="row-actions">
-      <select aria-label={name+" month"} value={month} disabled={current} onChange={event=>{
+    }}/>:<div className="month-selects">
+      <select aria-label={dateLabel+" month"} aria-describedby={helpId} value={month} disabled={current} onChange={event=>{
         setMonth(event.target.value);
         change(year && event.target.value ? year+"-"+event.target.value : "");
       }}><option value="">MM</option>{months.map(item=><option key={item}>{item}</option>)}</select>
-      <select aria-label={name+" year"} value={year} disabled={current} onChange={event=>{
+      <select aria-label={dateLabel+" year"} aria-describedby={helpId} value={year} disabled={current} onChange={event=>{
         setYear(event.target.value);
         change(event.target.value && month ? event.target.value+"-"+month : "");
       }}><option value="">YYYY</option>{years.map(item=><option key={item}>{item}</option>)}</select>
     </div>}
-    {/end/i.test(name)&&<label className="switch-row"><input type="checkbox" checked={current} onChange={event=>change(event.target.checked?"Current":year&&month?year+"-"+month:"")}/>Current</label>}
-    {value&&!current&&!match?.[2]&&<small>Previously saved: {value}</small>}
-    {help&&<small>{help}</small>}
-  </fieldset>;
+    {endDate&&<label className="month-current"><input type="checkbox" checked={current} onChange={event=>change(event.target.checked?"Current":year&&month?year+"-"+month:"")}/>Current</label>}
+    </div>
+    <small id={helpId} className="month-help">
+      {help}
+      {value&&!current&&!match?.[2]&&<span>Previously saved: {value}</span>}
+    </small>
+  </div>;
 }
 
 export function LookupField({caption,options,value,change,help}) {

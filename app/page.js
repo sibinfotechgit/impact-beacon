@@ -28,7 +28,11 @@ function FieldLabel({label}) {
   return <span className="field-caption">{match ? <>{match[1]}<small>{match[2]==="mandatory"?"Required":"Optional"}</small></> : label}</span>;
 }
 function Fields({fields,values={},change,masters=[],help={},choices={},organisations=[],referenceOptions=[]}) {
-  const captions = Object.fromEntries(fields.map(key=>[labelOf(key),<FieldLabel label={`${labelOf(key)} (${key.endsWith("*")?"mandatory":"optional"})`}/>]));
+  const dateLabels={"Start month":"Start date","End month or current":"End date","Start year":"Start date","End year":"End date"};
+  const captions = Object.fromEntries(fields.map(key=>{
+    const label=labelOf(key);
+    return [label,<FieldLabel label={`${dateLabels[label]||label} (${key.endsWith("*")?"mandatory":"optional"})`}/>];
+  }));
   return <div className="form-two">{fields.map(key=>{
     const name = labelOf(key);
     const type = masterType(name);
@@ -157,22 +161,22 @@ function Feed({data,profile,navigate}) {
   return <>
     <section className="welcome workspace-welcome"><div><h2>Welcome, {data.user.name.split(" ")[0]}</h2><p>Your profile is <strong>{profile.status||"draft"}</strong>.</p></div><Action kind="secondary" onClick={()=>navigate("Profile","Intro")}>View profile</Action></section>
     {pinned&&<section className="card announcement-card"><SectionHeading title={pinned.title}>{pinned.summary}</SectionHeading></section>}
-    <div className="workspace-columns"><section className="card"><div className="section-toolbar"><SectionHeading title="Network updates"/><Select label="Filter by category" value={category} onChange={value=>{setCategory(value);setLimit(12);}} options={data.categories.map(item=>({value:item.id,label:item.label}))}/></div>
+    <div className="workspace-columns"><section className="card"><div className="section-toolbar"><SectionHeading title="Network updates"/><Select label="Filter by category" placeholder="All categories" value={category} onChange={value=>{setCategory(value);setLimit(12);}} options={data.categories.map(item=>({value:item.id,label:item.label}))}/></div>
       <div className="network-updates">{shown.slice(0,limit).map(item=><article className="network-update" key={item.id}>
         {item.image_url&&<img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
-        <h3>{item.title}</h3><p>{item.summary}</p>
-        {item.body&&<details><summary>Read more</summary><FormattedText value={item.body}/></details>}
-        {/^(https?):\/\//i.test(item.link)&&<a href={item.link}>Open resource</a>}
+        <h3>{item.title}</h3>{item.summary!==item.title&&<p>{item.summary}</p>}
+        <footer>{item.body&&<details><summary>Read more</summary><FormattedText value={item.body}/></details>}
+          {/^(https?):\/\//i.test(item.link)&&<a href={item.link}>Open resource</a>}</footer>
       </article>)}</div>
       {!shown.length&&<p>No updates in this category.</p>}
       {shown.length>limit&&<Action onClick={()=>setLimit(limit+12)}>Load more</Action>}
     </section><div className="workspace-stack">
       <section className="card"><SectionHeading title="Profile suggestions"/>{profile.review_comment&&<p>{profile.review_comment}</p>}
         <label className="profile-progress"><strong>{percent}% complete</strong><progress max="100" value={percent}/></label>
-        {suggestions.length ? suggestions.slice(0,5).map((item,index)=><div key={index}><button className="link" onClick={()=>navigate(item.section==="Fees"?"Availability & Fees":"Profile",item.section)}>{item.text}</button></div>) : <p className="empty-copy">Your required profile details are complete.</p>}
+        {suggestions.length ? <ul className="profile-suggestions">{suggestions.slice(0,5).map((item,index)=><li key={index}><button type="button" className="link" onClick={()=>navigate(item.section==="Fees"?"Availability & Fees":"Profile",item.section)}><span>{item.text}</span><span className="workspace-chevron" aria-hidden="true"/></button></li>)}</ul> : <p className="empty-copy">Your required profile details are complete.</p>}
         {suggestions.length>5&&<Action kind="secondary" onClick={()=>navigate("Profile","Review and submit")}>Review remaining fields</Action>}
       </section>
-      <section className="card"><SectionHeading title="Recent activity"/>{data.engagements.slice(0,3).map(item=><div className="list-row" key={item.id}><strong>{item.title}</strong><Status>{item.stage}</Status></div>)}{!data.engagements.length&&<p className="empty-copy">No activity yet.</p>}<button className="link" onClick={()=>navigate("My Contributions")}>View engagement tracker</button></section>
+      <section className="card"><SectionHeading title="Recent activity"/>{data.engagements.slice(0,3).map(item=><div className="list-row recent-activity-row" key={item.id}><strong>{item.title}</strong><Status>{item.stage}</Status></div>)}{!data.engagements.length&&<p className="empty-copy">No activity yet.</p>}<button className="link" onClick={()=>navigate("My Contributions")}>View engagement tracker</button></section>
     </div></div>
   </>;
 }
@@ -182,6 +186,7 @@ function Profile({data,profile,section,setSection,act,navigate}) {
   const [draft,setDraft] = useState(stored);
   const [dirty,setDirty] = useState(false);
   const editedSection = useRef(null);
+  const layout = useRef(null);
   const version = useRef(0);
   const writes = useRef(Promise.resolve());
   const [saveState,setSaveState] = useState("");
@@ -205,7 +210,11 @@ function Profile({data,profile,section,setSection,act,navigate}) {
     const timer = setTimeout(save,800);
     return ()=>clearTimeout(timer);
   },[draft,dirty,section]);
-  async function go(next) { if (await save()) setSection(next); }
+  async function go(next) {
+    if (!await save()) return;
+    setSection(next);
+    requestAnimationFrame(()=>layout.current?.scrollIntoView({block:"start"}));
+  }
   function change(value) { editedSection.current=section;version.current++;setDraft(previous=>({...previous,[section]:value}));setDirty(true); }
   const list = repeatable.includes(section);
   const defaults = {
@@ -245,9 +254,17 @@ function Profile({data,profile,section,setSection,act,navigate}) {
     {intro["Total years"]&&<span>{intro["Total years"]} years of experience</span>}</div>
     {intro["Languages and proficiency"]&&<p>{intro["Languages and proficiency"]}</p>}
     {/^(https?):\/\//i.test(intro["LinkedIn URL or none"]||"")&&<a href={intro["LinkedIn URL or none"]} rel="noreferrer">LinkedIn</a>}
-  </section><div className="profile-layout">
-    <aside className="card profile-index"><SectionHeading title="Profile sections"/>
-      {names.map(name=><button type="button" key={name} aria-current={section===name?"step":undefined} onClick={()=>go(name)}>{sectionTitle(name)}{pending.some(item=>item.section===name)&&<small>Pending</small>}</button>)}
+  </section><div className="profile-layout" ref={layout}>
+    <aside className="card profile-index">
+      <div className="profile-index-list"><SectionHeading title="Profile sections"/>
+        {names.map(name=><button type="button" key={name} aria-current={section===name?"step":undefined} onClick={()=>go(name)}>{sectionTitle(name)}{pending.some(item=>item.section===name)&&<small>Pending</small>}</button>)}
+      </div>
+      <label className="field profile-section-picker"><span>Profile section</span>
+        <select value={section} onChange={event=>go(event.target.value)}>
+          {section==="View profile"&&<option value={section}>View profile</option>}
+          {names.map(name=><option key={name} value={name}>{sectionTitle(name)}{pending.some(item=>item.section===name)?" · Pending":""}</option>)}
+        </select>
+      </label>
     </aside>
     <section className="card profile-editor">
     <div className="section-toolbar"><SectionHeading title={sectionTitle(section)}>{data.user.name} · {data.user.email}</SectionHeading><Status>{profile.status||"draft"}</Status></div>
@@ -645,7 +662,10 @@ export default function Home() {
     setNavigation(next);
     try {localStorage.setItem(navigationKey(data.user),JSON.stringify(next));} catch {}
   }
-  function navigate(next,target){remember({view:next,...(target&&target!=="Fees"?{section:target}:{})});}
+  function navigate(next,target){
+    remember({view:next,...(target&&target!=="Fees"?{section:target}:{})});
+    if(active!==next||target) window.scrollTo({top:0,behavior:"instant"});
+  }
   const roleNames={super_admin:"Super Admin",admin:"Admin",catalyst:"Catalyst"};
   const initials=data.user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase();
   return <div className="portal phase-one"><aside className="sidebar"><div className="side-brand portal-brand"><img className="portal-wordmark" src="/brand/impact-beacon-white.svg" width="150" height="56" alt="Impact Beacon"/><small>{admin?"Staff workspace":"Catalyst workspace"}</small></div>
