@@ -282,7 +282,15 @@
 .network-update > img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .5rem; }
 .profile-progress { display: grid; gap: .35rem; margin-bottom: .75rem; }
 .profile-progress progress { width: 100%; accent-color: #176b4d; }
-.profile-summary { margin-bottom: 1rem; }
+.profile-summary { display: flex; align-items: flex-start; gap: 1.25rem; margin-bottom: 1rem; }
+.profile-photo { width: 5rem; height: 5rem; flex: 0 0 5rem; border-radius: 50%; object-fit: cover; }
+.photo-placeholder { display: grid; place-items: center; background: #edf5f0; color: #176b4d; font-weight: 700; font-size: 1.3rem; }
+.profile-summary-content { min-width: 0; overflow-wrap: anywhere; }
+.profile-summary-content .row-actions { flex-wrap: wrap; }
+.profile-summary-content h2, .profile-summary-content p { margin: 0 0 .35rem; }
+.registry-profile { margin-block: 1rem; }
+.registry-profile .profile-summary { margin-bottom: 0; }
+.project-image-thumb { width: 4rem; height: 3rem; object-fit: cover; border-radius: .25rem; }
 .phase-one .form-two > .month-field { display: block; grid-row: span 3; min-width: 0; }
 .month-field .row-actions { flex-wrap: wrap; }
 .month-field small { display: block; }

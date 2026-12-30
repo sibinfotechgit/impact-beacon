@@ -4,6 +4,9 @@ import { notify, audit } from "@/lib/audit";
 import { query, transaction } from "@/lib/db";
 import { sections, repeatable, contributions, stages, feedbackCategories, cleanFields, missingProfile, masterType, isMasterMultiSelect, visibleMasterSelections, feeBasis, selfService, referralTypes, topicFields } from "@/lib/phase-one";
 import { contributionUploads } from "@/lib/contribution-files";
+import { attachmentIds, maxProjectImages } from "@/lib/portal-attachments";
+import { documentText } from "@/lib/document-text";
+import { fileBytes, fileReady, uuid } from "@/lib/private-file-storage";
 
 const own = (object,key) => Object.hasOwn(object,key);
 const invalid = (message) => Object.assign(new Error(message),{status:400});
@@ -14,20 +17,37 @@ const publicUpdates = "SELECT u.* FROM portal_updates u JOIN portal_categories c
 const normalizeKind = kind => kind==="Introductions" ? "Grow the Circle" : kind;
 
 async function saveFiles(client,userId,entryId,files,allowed,required=[]) {
-  for (const purpose of Object.keys(files)) {
-    const rule=contributionUploads[purpose];
-    if (!allowed.includes(purpose) || files[purpose].length>rule.count) throw invalid("Unexpected attachment.");
-    for (const file of files[purpose]) {
-      const extension=file.name.toLowerCase().match(/\.[a-z0-9]+$/)?.[0];
-      const limit=[".jpg",".jpeg",".png"].includes(extension)?5:rule.megabytes;
-      if (!rule.extensions.split(",").includes(extension)||!file.size||file.size>limit*1024*1024) throw invalid(`Invalid ${purpose} file or size (limit ${limit} MB).`);
-      await client.query("INSERT INTO portal_contribution_files(owner_id,engagement_id,purpose,name,contents) VALUES($1,$2,$3,$4,$5)",[userId,entryId,purpose,file.name.slice(0,200),Buffer.from(await file.arrayBuffer())]);
+  for (const [purpose,items] of Object.entries(files)) {
+    if (!allowed.includes(purpose)) throw invalid("Unexpected attachment.");
+    for (const file of items) {
+      await client.query(`INSERT INTO portal_contribution_files(owner_id,engagement_id,purpose,name,attachment_id)
+        VALUES($1,$2,$3,$4,$5)`,[userId,entryId,purpose,file.name,file.id]);
     }
   }
   if (required.length) {
     const existing=(await client.query("SELECT purpose FROM portal_contribution_files WHERE engagement_id=$1",[entryId])).rows;
     if (required.some(purpose=>!existing.some(item=>item.purpose===purpose))) throw invalid("Add all mandatory attachments.");
   }
+}
+
+async function contributionFiles(client,user,requested={}) {
+  if (!requested || typeof requested!=="object" || Array.isArray(requested)) throw invalid("Invalid attachments.");
+  const entries = Object.entries(requested);
+  for (const [purpose,ids] of entries) {
+    if (!own(contributionUploads,purpose) || !Array.isArray(ids) || ids.length>contributionUploads[purpose].count ||
+        !ids.every(id=>typeof id==="string"&&uuid.test(id)) || new Set(ids).size!==ids.length)
+      throw invalid("Invalid attachments.");
+  }
+  if (!entries.length) return {};
+  const {rows:uploaded} = await client.query(`SELECT id,name,expected_bytes,purpose FROM portal_attachments
+    WHERE id=ANY($1::uuid[]) AND owner_id=$2 AND blob_path IS NOT NULL AND uploaded_at IS NOT NULL`,
+    [entries.flatMap(([,ids])=>ids),user.id]);
+  if (uploaded.reduce((total,file)=>total+file.expected_bytes,0)>105*1024**2) throw invalid("Attachments are too large.");
+  return Object.fromEntries(entries.map(([purpose,ids])=>[purpose,ids.map(id=>{
+    const file = uploaded.find(item=>item.id===id&&item.purpose===purpose);
+    if (!file) throw invalid("Choose files uploaded to your account.");
+    return file;
+  })]));
 }
 
 function workdayDeadline(now) {
@@ -48,10 +68,33 @@ function secureUrl(value) {
   try { return new URL(value).protocol==="https:"; } catch { return false; }
 }
 
-async function requireAttachment(client,user,value,purpose) {
-  if (!value) return;
-  const result = await client.query("SELECT 1 FROM portal_attachments WHERE id::text=$1 AND owner_id=$2 AND purpose=$3",[value,user.id,purpose]);
-  if (!result.rowCount) throw invalid("Choose a file uploaded to your account.");
+async function requireAttachment(client,user,value,purpose,limit=1) {
+  const ids = attachmentIds(value);
+  if (!ids.length) return;
+  if (ids.length>limit) throw invalid(`Choose up to ${limit} attachments.`);
+  const result = await client.query(`SELECT id FROM portal_attachments WHERE id::text=ANY($1::text[]) AND owner_id=$2
+    AND purpose=$3 AND ${fileReady}`,[ids,user.id,purpose]);
+  if (result.rows.length!==ids.length) throw invalid("Choose files uploaded to your account.");
+}
+
+async function publishableDraft(value,attachment) {
+  let content = typeof value==="string" ? value.trim() : "";
+  if (!content && attachment) {
+    try { content = await documentText(attachment.name,attachment.contents); }
+    catch { throw invalid("The draft could not be read. Paste the article text or use a readable PDF or DOCX."); }
+  }
+  if (!content) throw invalid("Add article text or upload a searchable PDF or DOCX.");
+  if (content.length>60000) throw invalid("The article must be 60,000 characters or fewer.");
+  return content;
+}
+
+async function savedDraft(client,entry) {
+  const existing = entry.workflow.draftText;
+  if (typeof existing==="string" && existing.trim()) return publishableDraft(existing);
+  const {rows:[file]} = await client.query(`SELECT f.name,f.contents,a.blob_path FROM portal_contribution_files f
+    LEFT JOIN portal_attachments a ON a.id=f.attachment_id WHERE f.engagement_id=$1 AND f.purpose='draft' LIMIT 1`,[entry.id]);
+  const contents = await fileBytes(file);
+  return publishableDraft(existing,contents?{name:file.name,contents}:null);
 }
 
 async function validateSelections(client,value,previous) {
@@ -131,7 +174,8 @@ async function catalystAction(client,user,action,data,files) {
       await validateSelections(client,value,profile.sections[data.section]);
       for (const [index,entry] of [value].flat().entries()) {
         await requireAttachment(client,user,entry.Certificate,"certificate");
-        await requireAttachment(client,user,entry["Project image"],"project-image");
+        await requireAttachment(client,user,entry["Profile photo"],"profile-photo");
+        await requireAttachment(client,user,entry["Project image"],"project-image",maxProjectImages);
         if (entry["Video link"] && !secureUrl(entry["Video link"])) throw invalid("Enter an HTTPS video link.");
         if(data.section==="Projects") {
           entry["Project currency"] ||= "USD";
@@ -198,6 +242,7 @@ async function catalystAction(client,user,action,data,files) {
     } else if(action==="approveDraft") {
       if(entry.stage!=="draft ready"||kind!=="Thought leadership") throw invalid("There is no draft awaiting approval.");
       stage=data.approve===true?"approved":"draft changes requested";
+      if(stage==="approved") workflow.draftText = await savedDraft(client,entry);
       if(stage==="draft changes requested"&&!text(data.comment)) throw invalid("Describe the changes you would like.");
     } else if(workflow.version!==2) {
       if(!["shared","changes requested"].includes(entry.stage)||!contributions[kind]) throw invalid("This response is closed.");
@@ -348,9 +393,10 @@ async function adminAction(client,user,action,data,files) {
     if(data.stage==="published"&&["Case studies","Thought leadership"].includes(entry.kind)) {
       const label=entry.kind==="Case studies"?"Case studies":entry.workflow.format==="Webinar"?"Webinars":"Articles";
       const category=(await client.query("INSERT INTO portal_categories(label) VALUES($1) ON CONFLICT(label) DO UPDATE SET label=EXCLUDED.label RETURNING id",[label])).rows[0];
-      const body=entry.kind==="Case studies"?entry.response["Challenge, approach and result"]:entry.workflow.draftText;
+      const body=entry.kind==="Case studies"?entry.response["Challenge, approach and result"]:await savedDraft(client,entry);
+      if (!body?.trim()) throw invalid("Add content before publishing.");
       if(!entry.workflow.publishedUpdateId) {
-        const published=(await client.query("INSERT INTO portal_updates(category_id,title,summary,body,published) VALUES($1,$2,$3,$4,true) RETURNING id",[category.id,entry.response.Title||entry.title,entry.response.Summary||entry.title,body||""])).rows[0];
+        const published=(await client.query("INSERT INTO portal_updates(category_id,title,summary,body,published) VALUES($1,$2,$3,$4,true) RETURNING id",[category.id,entry.response.Title||entry.title,entry.response.Summary||entry.title,body])).rows[0];
         await client.query("UPDATE portal_engagements SET workflow=workflow || $2::jsonb WHERE id=$1",[entry.id,json({publishedUpdateId:published.id})]);
       }
     }
@@ -361,10 +407,10 @@ async function adminAction(client,user,action,data,files) {
   if(action==="sendDraft") {
     const entry=(await client.query("SELECT * FROM portal_engagements WHERE id=$1 FOR UPDATE",[data.id])).rows[0];
     if(!entry||entry.kind!=="Thought leadership"||!["submitted","in review","topic call booked","draft changes requested","draft ready"].includes(entry.stage)) throw invalid("This contribution is not ready for a draft.");
-    if(!text(data.draftText)&&!files.draft?.length) throw invalid("Add the final draft text or upload a document.");
     await client.query("DELETE FROM portal_contribution_files WHERE engagement_id=$1 AND purpose='draft'",[entry.id]);
     await saveFiles(client,user.id,entry.id,files,["draft"]);
-    await client.query("UPDATE portal_engagements SET stage='draft ready',workflow=workflow || $2::jsonb,updated_at=now() WHERE id=$1",[entry.id,json({draftText:text(data.draftText)})]);
+    const draftText = await savedDraft(client,{id:entry.id,workflow:{draftText:data.draftText}});
+    await client.query("UPDATE portal_engagements SET stage='draft ready',workflow=workflow || $2::jsonb,updated_at=now() WHERE id=$1",[entry.id,json({draftText})]);
     const recipient=(await client.query("SELECT email FROM users WHERE id=$1",[entry.user_id])).rows[0];
     await notify(client,{recipientId:entry.user_id,recipientEmail:recipient.email,type:"contribution_event",subject:`Draft ready: ${entry.title}`,body:"Open the Catalyst Portal to review and approve the draft."});
     return;
@@ -394,22 +440,11 @@ export async function POST(request) {
   try {
     const user = await currentUser();
     if (!user) return Response.json({error:"Please sign in."},{status:401});
-    const contentType=request.headers.get("content-type")||"";
-    let payload;
-    const files=Object.create(null);
-    if(contentType.startsWith("application/json")) payload=await request.json();
-    else if(contentType.startsWith("multipart/form-data")){
-      const permittedOrigin=process.env.PORTAL_ORIGIN||`http://${request.headers.get("host")}`;
-      if(request.headers.get("origin")!==permittedOrigin) return Response.json({error:"Origin not allowed."},{status:403});
-      if(Number(request.headers.get("content-length"))>110*1024*1024) return Response.json({error:"Attachments exceed the 110 MB request limit."},{status:413});
-      const form=await request.formData();
-      payload=JSON.parse(form.get("payload"));
-      let size=0;
-      for(const [purpose,file] of form) if(typeof file!=="string"&&file.size) { size+=file.size;(files[purpose]??=[]).push(file); }
-      if(size>105*1024*1024) throw invalid("Attachments are too large.");
-    } else return Response.json({error:"Invalid request."},{status:415});
-    const {action,data={}}=payload;
+    if (!(request.headers.get("content-type")||"").startsWith("application/json"))
+      return Response.json({error:"Refresh the portal before sending attachments."},{status:415});
+    const {action,data={},attachments}=await request.json();
     const result=await transaction(async client => {
+      const files = await contributionFiles(client,user,attachments);
       const result=await (user.role==="catalyst" ? catalystAction(client,user,action,data,files) : adminAction(client,user,action,data,files));
       if (!["profile","fees"].includes(action)) await audit(client,user.id,`phase_one.${action}`,"phase_one");
       return result;

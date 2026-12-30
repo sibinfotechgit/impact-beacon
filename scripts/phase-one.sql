@@ -37,6 +37,16 @@ CREATE TABLE IF NOT EXISTS portal_attachments (
   media_type text NOT NULL,
   contents bytea NOT NULL
 );
+ALTER TABLE portal_attachments ADD COLUMN IF NOT EXISTS expected_bytes integer;
+ALTER TABLE portal_attachments ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE portal_attachments ADD COLUMN IF NOT EXISTS blob_path text;
+ALTER TABLE portal_attachments ADD COLUMN IF NOT EXISTS uploaded_at timestamptz;
+ALTER TABLE portal_attachments ALTER COLUMN contents DROP NOT NULL;
+ALTER TABLE portal_attachments DROP CONSTRAINT IF EXISTS portal_attachments_purpose_check;
+ALTER TABLE portal_attachments ADD CONSTRAINT portal_attachments_purpose_check
+  CHECK (purpose IN ('certificate','project-image','feedback-screenshot','profile-photo',
+    'documents','inputs','supporting','article','cover','audio','transcript','draft','prefill'));
+CREATE UNIQUE INDEX IF NOT EXISTS portal_attachments_blob_path ON portal_attachments(blob_path) WHERE blob_path IS NOT NULL;
 INSERT INTO portal_categories(label) SELECT unnest(ARRAY['News','Upcoming projects','Newsletters','Resources','Videos','Photos','Events','Webinars','Case studies','Articles','Testimonials']) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS portal_updates (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -85,6 +95,8 @@ CREATE TABLE IF NOT EXISTS portal_contribution_files (
   name text NOT NULL,
   contents bytea NOT NULL
 );
+ALTER TABLE portal_contribution_files ADD COLUMN IF NOT EXISTS attachment_id uuid REFERENCES portal_attachments(id);
+ALTER TABLE portal_contribution_files ALTER COLUMN contents DROP NOT NULL;
 
 INSERT INTO portal_profiles(user_id,sections,fees)
 SELECT u.id,

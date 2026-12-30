@@ -16,6 +16,10 @@ Use the existing seeded staff credentials. Set `PORTAL_TEST_INBOX=true` and leav
 
 ## Staging configuration
 
+Connect a **Private Vercel Blob** store to the portal and configure `BLOB_READ_WRITE_TOKEN` for the environments that use it. Apply the Phase 1 database migration before deploying. The app uses short-lived upload tokens and saves private Blob paths in PostgreSQL. Environments that share the database need access to the same private store so both can read its file references.
+
+**Existing files.** Run `node scripts/migrate-portal-files.cjs` to count database files. Once every deployment that shares the database is running the Blob-capable code, run it with `--apply` to move each existing file to Blob. The migration reads back and compares each Blob before removing the original bytes from PostgreSQL. Existing download links keep their IDs.
+
 Use a staging database, a random `SESSION_SECRET`, `COOKIE_SECURE=true`, and the HTTPS `PORTAL_ORIGIN`. Configure the contact address, SMTP settings and sender in `.env.example`. Sign-in codes are sent immediately. Run `npm.cmd run mail:send` from the staging environment to dispatch supported queued messages. Review the queue and sender domain configuration before running it. There is no scheduled worker installed by this repository.
 
 Pre-fill extracts readable text from PDF and DOCX uploads and proposes a summary and available introductory details. Staff can review it in the registry. Scanned PDFs need OCR outside this flow. Sample client files are needed to validate extraction.

@@ -9,7 +9,9 @@ import SelectField from "./select-field";
 import LocationFields from "./location-fields";
 import { fieldOptions, multiFieldOptions } from "@/lib/form-options";
 import { displayField, listValues } from "@/lib/location-options";
-import { AttachmentField, AttachmentLink, FormattedText, LookupField, MonthField, RichTextField } from "./profile-fields";
+import { attachmentUrl, AttachmentField, AttachmentLink, FormattedText, LookupField, MonthField, RichTextField } from "./profile-fields";
+import { attachmentIds } from "@/lib/portal-attachments";
+import { uploadPortalFile } from "@/lib/upload-portal-file";
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -27,16 +29,17 @@ function FieldLabel({label}) {
   const match = label.match(/^(.*) \((mandatory|optional)\)$/);
   return <span className="field-caption">{match ? <>{match[1]}<small>{match[2]==="mandatory"?"Required":"Optional"}</small></> : label}</span>;
 }
-function Fields({fields,values={},change,masters=[],help={},choices={},organisations=[],referenceOptions=[]}) {
+function Fields({fields,values={},change,masters=[],help={},choices={},organisations=[],referenceOptions=[],onUploadChange}) {
   const captions = Object.fromEntries(fields.map(key=>[labelOf(key),<FieldLabel label={`${labelOf(key)} (${key.endsWith("*")?"mandatory":"optional"})`}/>]));
   return <div className="form-two">{fields.map(key=>{
     const name = labelOf(key);
     const type = masterType(name);
     const options = type && masters.filter(item=>item.type===type && (item.active || (values[name]||"").split(",").includes(item.id)));
     const caption = captions[name];
-    if (["Certificate","Project image"].includes(name)) return <AttachmentField key={name} caption={caption} purpose={name==="Certificate"?"certificate":"project-image"} value={values[name]} change={value=>change(name,value)} help={help[name]}/>;
+    const attachment = {"Certificate":"certificate","Project image":"project-image","Profile photo":"profile-photo"}[name];
+    if (attachment) return <AttachmentField key={name} caption={caption} purpose={attachment} value={values[name]} change={value=>change(name,value)} help={help[name]} onUploadChange={onUploadChange}/>;
     if (["Start month","End month or current","Start year","End year"].includes(name)) return <MonthField key={name} caption={caption} name={name} value={values[name]} change={value=>change(name,value)} help={help[name]}/>;
-    if (name==="Client" || name==="Organisation") return <LookupField key={name} caption={caption} options={organisations} value={values[name]} change={value=>change(name,value)} help={help[name]}/>;
+    if (name==="Client" || name==="Organisation") return <LookupField key={name} caption={caption} options={organisations} value={values[name]} change={value=>change(name,value)} help={help[name]} shared/>;
     if (name==="Project reference") return <SelectField key={name} label={name} caption={caption} options={referenceOptions}
       value={values[name]} onChange={value=>change(name,value)} help={help[name]}/>;
     if (name==="Challenge, approach and result") return <RichTextField key={name} caption={caption} value={values[name]} change={value=>change(name,value)}/>;
@@ -181,6 +184,8 @@ function Profile({data,profile,section,setSection,act,navigate}) {
   const stored = profile.sections||{};
   const [draft,setDraft] = useState(stored);
   const [dirty,setDirty] = useState(false);
+  const [pendingUploads,setPendingUploads] = useState(0);
+  const uploadChange = delta=>setPendingUploads(count=>count+delta);
   const editedSection = useRef(null);
   const version = useRef(0);
   const writes = useRef(Promise.resolve());
@@ -205,11 +210,12 @@ function Profile({data,profile,section,setSection,act,navigate}) {
     const timer = setTimeout(save,800);
     return ()=>clearTimeout(timer);
   },[draft,dirty,section]);
-  async function go(next) { if (await save()) setSection(next); }
+  async function go(next) { if (!pendingUploads && await save()) setSection(next); }
   function change(value) { editedSection.current=section;version.current++;setDraft(previous=>({...previous,[section]:value}));setDirty(true); }
   const list = repeatable.includes(section);
   const defaults = {
     "Professional summary":"Summarise the work you do, your background and where you add value.",
+    "Profile photo":"Add a professional photo for your private Catalyst profile.",
     "Total years":"Enter your total years of professional experience.",
     "Impact sector years":"Enter the years you have worked in the impact or development sector.",
     "Start month":"When did this role start?",
@@ -225,7 +231,7 @@ function Profile({data,profile,section,setSection,act,navigate}) {
     "Project reference":"Choose an existing referee or add a referee in References.",
     "Project value band":"Select the approximate contract value. This is for internal use.",
     "Project currency":"Choose the contract currency. The listed bands use the selected currency.",
-    "Project image":"Upload a photo that demonstrates the work.",
+    "Project image":"Upload photos that demonstrate the work.",
     "Video link":"Add an HTTPS link to a video about this project."
   };
   const help=Object.fromEntries(Object.values(sections).flat().map(field=>{
@@ -236,16 +242,7 @@ function Profile({data,profile,section,setSection,act,navigate}) {
   const entries = list ? draft[section]||[] : [];
   const organisations=[...new Set(["Work experience","Memberships","Projects","References"].flatMap(key=>(draft[key]||[]).map(row=>row.Organisation||row.Client).filter(Boolean)))].sort();
   const referenceOptions=[...new Map((draft.References||[]).filter(row=>row.Name&&row.Email).map(row=>[row.Email,{value:row.Email,label:`${row.Name} · ${row.Email}`}])).values()];
-  const intro=draft.Intro||{};
-  const expertise=draft.Expertise||{};
-  const displayedMaster=key=>visibleMasterSelections(key,expertise[key],data.masters)?.split(",").map(id=>data.masters.find(item=>item.id===id&&item.active)?.name).filter(Boolean).join(", ");
-  return <><section className="card profile-summary">
-    <SectionHeading title={[intro["First name"],intro["Last name"]].filter(Boolean).join(" ")||data.user.name}>{[intro.City,intro.Country].filter(Boolean).join(", ")}</SectionHeading>
-    <div className="row-actions">{displayedMaster("Primary sector")&&<Status>{displayedMaster("Primary sector")}</Status>}{displayedMaster("Top functional areas")&&<Status>{displayedMaster("Top functional areas")}</Status>}
-    {intro["Total years"]&&<span>{intro["Total years"]} years of experience</span>}</div>
-    {intro["Languages and proficiency"]&&<p>{intro["Languages and proficiency"]}</p>}
-    {/^(https?):\/\//i.test(intro["LinkedIn URL or none"]||"")&&<a href={intro["LinkedIn URL or none"]} rel="noreferrer">LinkedIn</a>}
-  </section><div className="profile-layout">
+  return <><ProfileSummary profile={draft} masters={data.masters} name={data.user.name} status={profile.status}/><div className="profile-layout">
     <aside className="card profile-index"><SectionHeading title="Profile sections"/>
       {names.map(name=><button type="button" key={name} aria-current={section===name?"step":undefined} onClick={()=>go(name)}>{sectionTitle(name)}{pending.some(item=>item.section===name)&&<small>Pending</small>}</button>)}
     </aside>
@@ -262,18 +259,56 @@ function Profile({data,profile,section,setSection,act,navigate}) {
       {section==="Memberships"&&<p>This section is optional. Complete the required fields for any membership you add.</p>}
       {section==="Projects"&&<Action kind="secondary" onClick={()=>go("References")}>Add or edit a project reference</Action>}
       {list ? <>{entries.map((entry,index)=><fieldset key={section+index}><legend>Entry {index+1}</legend>
-        <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} organisations={organisations} referenceOptions={referenceOptions} change={(name,value,reset)=>change(entries.map((row,i)=>i===index?{...row,...reset,[name]:value}:row))}/>
-        <button className="link" onClick={()=>change(entries.filter((_,i)=>i!==index))}>Remove entry</button>
+        <Fields fields={sections[section]} values={entry} masters={data.masters} help={help} organisations={organisations} referenceOptions={referenceOptions} onUploadChange={uploadChange} change={(name,value,reset)=>change(entries.map((row,i)=>i===index?{...row,...reset,[name]:value}:row))}/>
+        <button className="link" disabled={pendingUploads>0} onClick={()=>change(entries.filter((_,i)=>i!==index))}>Remove entry</button>
       </fieldset>)}<Action onClick={()=>change([...entries,{}])}>Add entry</Action></> :
-        <Fields fields={sections[section]||[]} values={draft[section]} masters={data.masters} help={help} change={(name,value,reset)=>change({...draft[section],...reset,[name]:value})}/>}
+        <Fields fields={sections[section]||[]} values={draft[section]} masters={data.masters} help={help} onUploadChange={uploadChange} change={(name,value,reset)=>change({...draft[section],...reset,[name]:value})}/>}
       <div className="section-toolbar editor-footer"><span role="status">{saveState}</span><div className="row-actions"><Action kind="secondary" disabled={names.indexOf(section)<1} onClick={()=>go(names[names.indexOf(section)-1])}>Previous</Action><Action onClick={()=>go(names[names.indexOf(section)+1])}>Save and continue</Action></div></div>
     </>}
   </section></div></>;
 }
 
+function ProfileSummary({profile,masters,name,status,catalystNumber}) {
+  const intro=profile.Intro||{};
+  const expertise=profile.Expertise||{};
+  const fullName=[intro["First name"],intro["Last name"]].filter(Boolean).join(" ")||name;
+  const initials=fullName.trim().split(/\s+/).slice(0,2).map(part=>part.charAt(0)).join("").toUpperCase();
+  const sector=masters.find(item=>item.id===expertise["Primary sector"]&&item.active)?.name;
+  const areas=(visibleMasterSelections("Top functional areas",expertise["Top functional areas"],masters)||"")
+    .split(",").map(id=>masters.find(item=>item.id===id&&item.active)?.name).filter(Boolean);
+  const location=[intro.City,intro.Country].filter(Boolean).join(", ");
+  const languages=displayField("Languages and proficiency",intro["Languages and proficiency"]);
+  const linkedIn=intro["LinkedIn URL or none"];
+  return <section className="profile-summary card">
+    {intro["Profile photo"]?<img className="profile-photo" src={attachmentUrl(intro["Profile photo"],true)} alt="" width="80" height="80"/>
+      :<span className="profile-photo photo-placeholder" aria-hidden="true">{initials}</span>}
+    <div className="profile-summary-content">
+      <div className="row-actions">
+        <h2>{fullName}</h2><Status>{status||"draft"}</Status>
+        {catalystNumber&&<small>IB-C-{String(catalystNumber).padStart(4,"0")}</small>}
+      </div>
+      {location&&<p>{location}</p>}
+      {sector&&<p><strong>Primary sector</strong> {sector}</p>}
+      {areas.length>0&&<p><strong>Functional expertise</strong> {areas.join(", ")}</p>}
+      {intro["Total years"]&&<p>{intro["Total years"]} years of experience{intro["Impact sector years"]&&`, including ${intro["Impact sector years"]} in the impact sector`}</p>}
+      {languages&&<p><strong>Languages</strong> {languages}</p>}
+      {/^(https?):\/\//i.test(linkedIn||"")&&<a href={linkedIn} rel="noreferrer">LinkedIn profile</a>}
+    </div>
+  </section>;
+}
+
 function ProfilePreview({profile,masters,hideInactive}) {
   const display = value=>String(value||"").split(",").map(part=>masters.find(item=>item.id===part)?.name||part).join(", ");
-  return Object.keys(sections).map(name=><details key={name}><summary>{sectionTitle(name)}</summary>{[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>{Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{["Certificate","Project image"].includes(label)?<AttachmentLink id={value}>Download</AttachmentLink>:masterType(label)?display(value):displayField(label,value)}</dd></div>)}</dl>)}</details>);
+  return Object.keys(sections).map(name=><details key={name}><summary>{sectionTitle(name)}</summary>
+    {[profile[name]].flat().filter(Boolean).map((row,index)=><dl key={index}>
+      {Object.entries(row).map(([label,value])=>[label,hideInactive?visibleMasterSelections(label,value,masters):value])
+        .filter(([label,value])=>value&&label!=="Profile photo").map(([label,value])=><div key={label}><dt>{label==="Project image"?"Project images":label}</dt>
+          <dd>{label==="Project image"?<div className="row-actions">{attachmentIds(value).map((id,imageIndex)=><AttachmentLink key={id} id={id}>Image {imageIndex+1}</AttachmentLink>)}</div>
+            :label==="Certificate"?<AttachmentLink id={value}>Download certificate</AttachmentLink>
+            :masterType(label)?display(value):displayField(label,value)}</dd>
+        </div>)}
+    </dl>)}
+  </details>);
 }
 
 function Fees({profile,act}) {
@@ -299,12 +334,6 @@ function Fees({profile,act}) {
 function Upload({purpose,label,required=false}) {
   const rule=contributionUploads[purpose];
   return <label className="field"><span>{label}</span><input type="file" name={purpose} accept={rule.extensions} multiple={rule.count>1} required={required}/><small>Up to {rule.megabytes} MB per file</small></label>;
-}
-
-function contributionPayload(action,data,form) {
-  const payload=new FormData(form);
-  payload.set("payload",JSON.stringify({action,data}));
-  return payload;
 }
 
 function FileLinks({data,id}) {
@@ -385,7 +414,7 @@ function Opportunity({item,data,act,upload}) {
     {stage==="shared"&&workflow.expiresAt&&<p>Confirm by {formatDate(workflow.expiresAt)}</p>}
     {stage==="shared"&&(!legacy?<div className="row-actions"><Action onClick={()=>act("confirmContribution",{id:item.id})}>Confirm</Action><Action onClick={()=>act("respond",{id:item.id,decline:true})}>Decline</Action></div>:<Action onClick={()=>act("confirmContribution",{id:item.id})}>Confirm</Action>)}
     {stage!=="shared"&&<FileLinks data={data} id={item.id}/>}
-    {stage==="draft ready"&&<><p style={{whiteSpace:"pre-line"}}>{workflow.draftText}</p><label className="field"><span>Requested edits</span><textarea value={values.comment||""} onChange={event=>change("comment",event.target.value)}/></label><Action onClick={()=>act("approveDraft",{id:item.id,approve:true})}>Approve final draft</Action><Action onClick={()=>act("approveDraft",{id:item.id,comment:values.comment})}>Request edits</Action></>}
+    {stage==="draft ready"&&<><FormattedText value={workflow.draftText}/><label className="field"><span>Requested edits</span><textarea value={values.comment||""} onChange={event=>change("comment",event.target.value)}/></label><Action onClick={()=>act("approveDraft",{id:item.id,approve:true})}>Approve final draft</Action><Action onClick={()=>act("approveDraft",{id:item.id,comment:values.comment})}>Request edits</Action></>}
     {["confirmed","documents released","changes requested"].includes(stage)&&<form onSubmit={event=>{event.preventDefault();upload("respond",{id:item.id,fields:values,route,method},event.currentTarget);}}>
       {topic&&workflow.inputsDue&&<p>Inputs due {formatDate(workflow.inputsDue)}</p>}
       {topic&&workflow.format==="Article / Blog"&&<Select label="How would you like to contribute?" value={route} options={topicRoutes.slice(0,3)} onChange={setRoute}/>}
@@ -405,6 +434,7 @@ function Opportunity({item,data,act,upload}) {
 function Feedback({data,act}) {
   const [form,setForm] = useState({});
   const [mode,setMode] = useState("Feedback");
+  const [pendingUploads,setPendingUploads] = useState(0);
   const change = (key,value)=>setForm({...form,[key]:value});
   return <div className="workspace-columns feedback-layout"><section className="card"><SectionHeading title={mode==="Feedback"?"Send feedback":mode==="Testimonial"?"Give a testimonial":mode}/>
     <nav className="row-actions" aria-label="Feedback forms">{["Feedback","Testimonial","Talk to other Catalysts"].map(item=><Action key={item} kind={mode===item?"primary":"secondary"} aria-pressed={mode===item} onClick={()=>{setMode(item);setForm({});}}>{item}</Action>)}</nav>
@@ -413,11 +443,12 @@ function Feedback({data,act}) {
     {mode==="Feedback"&&<>
     <Select label="Rating (optional)" value={form.rating} options={["1","2","3","4","5"]} onChange={v=>change("rating",v)}/>
     <Select label="May we contact you?" value={form.contact} options={["Yes","No"]} onChange={v=>change("contact",v)}/>
-    <AttachmentField key={form.screenshot?"attached":"screenshot"} purpose="feedback-screenshot" caption="Screenshot (optional)" value={form.screenshot} change={value=>change("screenshot",value)}/>
+    <AttachmentField key={form.screenshot?"attached":"screenshot"} purpose="feedback-screenshot" caption="Screenshot (optional)" value={form.screenshot} change={value=>change("screenshot",value)}
+      onUploadChange={delta=>setPendingUploads(count=>count+delta)}/>
     </>}
     {mode==="Testimonial"&&<><label className="field">Project or context (optional)<input value={form.context||""} onChange={event=>change("context",event.target.value)}/></label><Select label="Permission to publish (mandatory)" value={form.permission} options={["Name, role and photo","Name only","Do not publish"]} onChange={v=>change("permission",v)}/></>}
     {mode==="Talk to other Catalysts"&&<label className="field">Sectors or areas of interest (optional)<input value={form.interests||""} onChange={event=>change("interests",event.target.value)}/></label>}
-    <Action onClick={async()=>{if(await act("feedback",{...form,category:mode==="Feedback"?form.category:mode}))setForm({});}}>Submit</Action>
+    <Action disabled={pendingUploads>0} onClick={async()=>{if(await act("feedback",{...form,category:mode==="Feedback"?form.category:mode}))setForm({});}}>Submit</Action>
   </section><section className="card"><SectionHeading title="Feedback history"/>{data.feedback.map(item=><div className="list-row" key={item.id}><div><strong>{item.category}</strong><p>{item.fields.comments}</p>{item.reply&&<p>Impact Beacon: {item.reply}</p>}</div></div>)}{!data.feedback.length&&<p className="empty-copy">You haven’t sent feedback yet.</p>}</section></div>;
 }
 
@@ -505,7 +536,7 @@ function Admin({view,data,act,refresh,upload}) {
     <section className="card"><h2>Contribution queue</h2>{data.engagements.map(item=><details key={item.id}><summary>{item.title} · {catalystName(item.user_id)} · {item.stage}</summary><p>{item.brief}</p>
       <dl>{Object.entries(item.response).map(([key,value])=><div key={key}><dt>{key}</dt><dd>{key==="Challenge, approach and result"?<FormattedText value={value}/>:value}</dd></div>)}</dl><FileLinks data={data} id={item.id}/>
       {item.kind==="Thought leadership"&&["submitted","in review","topic call booked","draft changes requested","draft ready"].includes(item.stage)&&<form onSubmit={event=>{event.preventDefault();upload("sendDraft",{id:item.id,draftText:detail[item.id]?.draftText},event.currentTarget);}}>
-        <label className="field"><span>Final draft text</span><textarea value={detail[item.id]?.draftText||""} onChange={event=>setDetail({...detail,[item.id]:{...detail[item.id],draftText:event.target.value}})}/></label>
+        <label className="field"><span>Final draft text</span><textarea maxLength={60000} value={detail[item.id]?.draftText||""} onChange={event=>setDetail({...detail,[item.id]:{...detail[item.id],draftText:event.target.value}})}/><small>Paste the article or upload a searchable PDF or DOCX to extract the text.</small></label>
         <Upload purpose="draft" label="Draft document"/>
         <button className="button primary">Send for Catalyst approval</button>
       </form>}
@@ -557,7 +588,9 @@ function Admin({view,data,act,refresh,upload}) {
     <section className="card"><div className="section-toolbar registry-toolbar"><label className="field"><span>Search profiles</span><input type="search" placeholder="Name, email or expertise" value={search} onChange={event=>setSearch(event.target.value)}/></label>
       <a className="button secondary" href={`/api/phase-one/export?type=csv&ids=${people.map(item=>item.id).join(",")}`}>Export results as CSV</a></div>
       {!people.length&&<p className="empty-copy">No Catalyst profiles match your search.</p>}
-      {people.map(item=><details key={item.id}><summary>{item.name} <Status>{item.status||item.account_status}</Status> <small>IB-C-{String(item.catalyst_number||"").padStart(4,"0")}</small></summary>
+      {people.map(item=><article className="registry-profile" key={item.id}>
+        <ProfileSummary profile={item.sections||{}} name={item.name} status={item.status||item.account_status} catalystNumber={item.catalyst_number} masters={data.masters}/>
+        <details><summary>View full profile and actions</summary>
         <p>{item.email}</p><ProfilePreview profile={item.sections||{}} masters={data.masters}/>
         {item.fees&&<p>Weekly hours: {item.fees.hours||"—"} · {item.fees.currency} · {(item.fees.basis||[]).join(", ")}</p>}
         <div className="row-actions"><a className="button secondary" href={`/api/phase-one/export?type=pdf&ids=${item.id}`}>PDF</a><a className="button secondary" href={`/api/phase-one/export?type=docx&ids=${item.id}`}>Word</a><Action onClick={()=>act("revoke",{id:item.id})}>End sessions</Action></div>
@@ -565,11 +598,17 @@ function Admin({view,data,act,refresh,upload}) {
         <Action onClick={()=>setSelected(selected===item.id?"":item.id)}>Pre-fill from CV or LinkedIn PDF</Action>
         <Action onClick={async()=>{try{const {result}=await request("/api/phase-one",{action:"temporary",data:{id:item.id}});setNotice(`Temporary credentials for ${result.email}: ${result.password}`);}catch(error){setNotice(error.message);}}}>Issue temporary credentials</Action>
         {selected===item.id&&<form onSubmit={async event=>{
-          event.preventDefault();const input=new FormData(event.currentTarget);input.set("id",item.id);
-          try{await request("/api/phase-one/prefill",input);setNotice("Pre-filled data saved for review.");await refresh();}
+          event.preventDefault();
+          const file=new FormData(event.currentTarget).get("file");
+          try{
+            setNotice("Uploading CV or LinkedIn file…");
+            const attachment=await uploadPortalFile(file,"prefill");
+            await request("/api/phase-one/prefill",{id:item.id,attachment});
+            setNotice("Pre-filled data saved for review.");await refresh();
+          }
           catch(error){setNotice(error.message);}
         }}><label className="field"><span>CV or LinkedIn export</span><input type="file" name="file" accept=".pdf,.docx" required/></label><button className="button primary">Extract profile details</button></form>}
-      </details>)}
+      </details></article>)}
     </section>
   </>;
 }
@@ -600,6 +639,8 @@ export default function Home() {
   const previousAccount=useRef(null);
   const [notice,setNotice] = useState("");
   const [signingOut,setSigningOut]=useState(false);
+  const activeForms=useRef(new WeakSet());
+  const uploadedFiles=useRef(new WeakMap());
   async function signOut() {
     setSigningOut(true);
     try {
@@ -630,8 +671,27 @@ export default function Home() {
     catch(error){setNotice(error.message);return false;}
   }
   async function upload(action,payload,form) {
-    try {await request("/api/phase-one",contributionPayload(action,payload,form));setNotice("Saved.");await refresh();return true;}
-    catch(error){setNotice(error.message);return false;}
+    if(activeForms.current.has(form)) return false;
+    activeForms.current.add(form);
+    try {
+      const attachments={};
+      for(const input of form.querySelectorAll('input[type="file"][name]')){
+        const ids=[];
+        for(const file of input.files){
+          let cached=uploadedFiles.current.get(file);
+          if(cached?.purpose!==input.name){
+            setNotice(`Uploading ${file.name}…`);
+            cached={purpose:input.name,id:await uploadPortalFile(file,input.name)};
+            uploadedFiles.current.set(file,cached);
+          }
+          ids.push(cached.id);
+        }
+        if(ids.length) attachments[input.name]=ids;
+      }
+      await request("/api/phase-one",{action,data:payload,attachments});
+      setNotice("Saved.");await refresh();return true;
+    } catch(error){setNotice(error.message);return false;}
+    finally{activeForms.current.delete(form);}
   }
   if (!data) return <main className="fatal"><p role="status">{notice||"Loading Impact Beacon…"}</p>{notice&&<Action onClick={refresh}>Retry</Action>}</main>;
   if (!data.user) return <Login refresh={refresh}/>;

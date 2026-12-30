@@ -1,15 +1,14 @@
 import { currentUser } from "@/lib/auth";
 import { query } from "@/lib/db";
+import { downloadFile, uuid } from "@/lib/private-file-storage";
 
 export async function GET(_request,{params}) {
   const user=await currentUser();
   const {id}=await params;
-  if(!user||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return new Response("File not found.",{status:404});
-  const result=await query(`SELECT f.name,f.contents FROM portal_contribution_files f
+  if(!user||!uuid.test(id)) return new Response("File not found.",{status:404});
+  const result=await query(`SELECT f.name,f.contents,a.blob_path FROM portal_contribution_files f
+    LEFT JOIN portal_attachments a ON a.id=f.attachment_id AND a.uploaded_at IS NOT NULL
     JOIN portal_engagements e ON e.id=f.engagement_id WHERE f.id=$1 AND
     ($3 OR (e.user_id=$2 AND (f.purpose<>'documents' OR (e.workflow ? 'confirmedAt' AND e.stage NOT IN ('withdrawn','declined')))))`,[id,user.id,user.role!=="catalyst"]);
-  const file=result.rows[0];
-  if(!file) return new Response("File not found.",{status:404});
-  const name=file.name.replace(/[^\w.()-]/g,"_");
-  return new Response(file.contents,{headers:{"Content-Type":"application/octet-stream","Content-Disposition":`attachment; filename="${name}"`,"X-Content-Type-Options":"nosniff","Cache-Control":"private, no-store"}});
+  return downloadFile(result.rows[0]);
 }

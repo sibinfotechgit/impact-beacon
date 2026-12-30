@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { attachmentIds, attachmentRules, maxProjectImages } from "@/lib/portal-attachments";
+import { uploadPortalFile } from "@/lib/upload-portal-file";
 
 const months = Array.from({length:12},(_,i)=>String(i+1).padStart(2,"0"));
 
@@ -39,45 +41,92 @@ export function MonthField({name,caption,help,value="",change}) {
   </fieldset>;
 }
 
-export function LookupField({caption,options,value,change,help}) {
+export function LookupField({caption,options,value,change,help,shared=false}) {
   const id = useId();
-  return <label className="field">{caption}<input list={id} value={value||""} onChange={event=>change(event.target.value)}/>
-    <datalist id={id}>{options.map(option=><option key={option} value={option}/>)}</datalist>
+  const [focused,setFocused] = useState(false);
+  const [sharedNames,setSharedNames] = useState([]);
+  useEffect(()=>{
+    const term = value?.trim();
+    setSharedNames([]);
+    if (!shared || !focused || !term || term.length<2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async()=>{
+      try {
+        const response = await fetch(`/api/phase-one/organisations?q=${encodeURIComponent(term)}`,{signal:controller.signal});
+        if (response.ok) {
+          const data = await response.json();
+          if (!controller.signal.aborted) setSharedNames(data.names);
+        }
+      } catch {
+        // Local suggestions and free text remain available.
+      }
+    },250);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[focused,shared,value]);
+  const names = [...new Map([...sharedNames,...options].map(name=>[name.toLowerCase(),name])).values()];
+  return <label className="field">{caption}<input list={id} value={value||""} onFocus={()=>setFocused(true)}
+    onBlur={()=>setFocused(false)} onChange={event=>change(event.target.value)}/>
+    <datalist id={id}>{names.map(option=><option key={option} value={option}/>)}</datalist>
     {help&&<small>{help}</small>}
   </label>;
 }
 
-export function AttachmentLink({id,children}) {
-  return id ? <a href={`/api/phase-one/attachment?id=${encodeURIComponent(id)}`}>{children}</a> : null;
+export function attachmentUrl(id, inline=false) {
+  return `/api/phase-one/attachment?id=${encodeURIComponent(id)}${inline?"&inline":""}`;
 }
 
-export function AttachmentField({purpose,caption,value,change,help}) {
+export function AttachmentLink({id,children}) {
+  return id ? <a href={attachmentUrl(id)}>{children}</a> : null;
+}
+
+export function AttachmentField({purpose,caption,value,change,help,onUploadChange}) {
   const [status,setStatus] = useState("");
+  const [busy,setBusy] = useState(false);
   const onChange = useRef(change);
-  useEffect(()=>{onChange.current=change;},[change]);
-  const busy = status === "Uploading…";
+  const savedIds = useRef(attachmentIds(value));
+  const activeUpload = useRef(null);
+  useEffect(()=>()=>activeUpload.current?.abort(),[]);
+  useEffect(()=>{onChange.current=change;savedIds.current=attachmentIds(value);},[change,value]);
+  const ids = attachmentIds(value);
+  const multiple = purpose==="project-image";
+  const rule = attachmentRules[purpose];
   return <div className="field">
-    <label className="field">{caption}<input type="file" disabled={busy} accept={purpose==="certificate"?".pdf,.png,.jpg,.jpeg":".png,.jpg,.jpeg"} onChange={async event=>{
-      const file = event.target.files[0];
-      if (!file) return;
-      const form = new FormData();
-      form.set("file",file);
-      form.set("purpose",purpose);
-      setStatus("Uploading…");
+    <label className="field">{caption}<input type="file" multiple={multiple} disabled={busy||multiple&&ids.length>=maxProjectImages} accept={rule.extensions} onChange={async event=>{
+      const files = [...event.target.files];
+      event.target.value = "";
+      if (!files.length) return;
+      if (multiple && savedIds.current.length+files.length>maxProjectImages) {
+        setStatus(`You can add up to ${maxProjectImages} images per project.`);
+        return;
+      }
+      const controller = new AbortController();
+      activeUpload.current = controller;
+      setBusy(true);
+      onUploadChange?.(1);
+      const added = [];
       try {
-        const response = await fetch("/api/phase-one/attachment",{method:"POST",body:form});
-        if (response.status===413) throw new Error("This file exceeds the hosting upload limit.");
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Upload failed.");
-        onChange.current(result.id);
+        for (const file of files) {
+          setStatus(files.length>1?`Uploading ${added.length+1} of ${files.length}…`:"Uploading…");
+          added.push(await uploadPortalFile(file,purpose,controller.signal));
+        }
         setStatus("Uploaded.");
       } catch(error) {
-        setStatus(error.message);
+        if (!controller.signal.aborted) setStatus(error.message);
+      } finally {
+        activeUpload.current = null;
+        if (!controller.signal.aborted) {
+          if (added.length) onChange.current((multiple?[...savedIds.current,...added]:added).join(","));
+          setBusy(false);
+        }
+        onUploadChange?.(-1);
       }
     }}/></label>
-    {help&&<small>{help}</small>}
-    {value&&<div className="row-actions"><AttachmentLink id={value}>Download attachment</AttachmentLink>
-      <button type="button" className="link" disabled={busy} onClick={()=>change("")}>Remove attachment</button></div>}
+    <small>{help} Up to {rule.megabytes} MB per file.</small>
+    {ids.map((id,index)=><div className="row-actions" key={id}>
+      {multiple&&<img className="project-image-thumb" src={attachmentUrl(id,true)} alt={`Project attachment ${index+1}`}/>}
+      <AttachmentLink id={id}>{multiple?`Download image ${index+1}`:"Download attachment"}</AttachmentLink>
+      <button type="button" className="link" disabled={busy} onClick={()=>change(ids.filter(value=>value!==id).join(","))}>Remove attachment</button>
+    </div>)}
     {status&&<small role="status">{status}</small>}
   </div>;
 }
